@@ -235,7 +235,7 @@ def _run_diff(
     max_workers: int = _DEFAULT_WORKERS,
 ) -> None:
     from codiff.diff.engine import compute_diff
-    from codiff.export import render_json, render_mermaid, render_terminal
+    from codiff.export import render_json, render_mermaid, render_svg, render_terminal
 
     result = compute_diff(
         repo_path,
@@ -250,6 +250,8 @@ def _run_diff(
         print(render_json(result, base_ref=base_ref, head_ref=head_label))
     elif fmt == "mermaid":
         print(render_mermaid(result))
+    elif fmt == "svg":
+        print(render_svg(result))
     else:
         render_terminal(result, base_ref=base_ref, head_ref=head_label, include_tests=include_tests)
 

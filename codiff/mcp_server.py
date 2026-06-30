@@ -51,10 +51,10 @@ def codiff_diff(
     """Compute and render the structural call-graph diff.
 
     Returns an empty string for format="terminal" (output goes to the TTY).
-    Returns the diagram/data as a string for format="mermaid" or "json".
+    Returns the diagram/data as a string for format="mermaid", "json", or "svg".
     """
     from codiff.diff.engine import compute_diff
-    from codiff.export import render_json, render_mermaid, render_terminal
+    from codiff.export import render_json, render_mermaid, render_svg, render_terminal
 
     result = compute_diff(
         repo_path,
@@ -70,6 +70,8 @@ def codiff_diff(
         return render_mermaid(result)
     if format == "json":
         return render_json(result, base_ref=base_ref, head_ref=head_label)
+    if format == "svg":
+        return render_svg(result)
 
     # terminal — render to TTY, return empty string
     render_terminal(result, base_ref=base_ref, head_ref=head_label, include_tests=include_tests)
