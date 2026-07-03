@@ -200,11 +200,44 @@ def _init_vibe(repo_path: str) -> None:
     print("\n  Restart Vibe to load the new MCP server.\n")
 
 
+_GITHUB_ACTIONS_WORKFLOW = """\
+name: codiff
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+jobs:
+  codiff:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: issahammoud/codiff-action@v1
+"""
+
+
+def _init_github_actions(repo_path: str) -> None:
+    """GitHub Actions: .github/workflows/codiff.yml"""
+    workflow_path = Path(repo_path) / ".github" / "workflows" / "codiff.yml"
+    label = ".github/workflows/codiff.yml"
+
+    if workflow_path.exists():
+        print(f"  ~ {label:<30} codiff workflow already exists, skipped")
+    else:
+        workflow_path.parent.mkdir(parents=True, exist_ok=True)
+        workflow_path.write_text(_GITHUB_ACTIONS_WORKFLOW)
+        print(f"  + {label:<30} created codiff workflow")
+
+    print("\n  Commit and push .github/workflows/codiff.yml to activate the action.\n")
+
+
 _INIT_AGENTS = {
     "claude": _init_claude,
     "codex": _init_codex,
     "gemini": _init_gemini,
     "vibe": _init_vibe,
+    "github-actions": _init_github_actions,
 }
 
 

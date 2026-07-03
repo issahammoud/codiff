@@ -58,20 +58,26 @@ Open `mermaid.md` in any Markdown previewer (VS Code, GitHub, etc.) to visualise
 Run once per project to wire codiff into your coding agent:
 
 ```bash
-codiff init --agent claude      # Claude Code
-codiff init --agent codex       # OpenAI Codex CLI
-codiff init --agent gemini      # Gemini CLI
-codiff init --agent vibe        # Mistral Vibe
+codiff init --agent claude        # Claude Code
+codiff init --agent codex         # OpenAI Codex CLI
+codiff init --agent gemini        # Gemini CLI
+codiff init --agent vibe          # Mistral Vibe
+codiff init --agent github-actions  # GitHub Actions
 ```
 
 This writes the MCP server config and a project instructions file that tells the agent to call `codiff_diff` when creating pull requests. The agent then automatically embeds a structural diagram in every PR description.
+
+The `github-actions` option creates `.github/workflows/codiff.yml`, which posts the diagram as a PR comment on every pull request — no AI coding agent required.
+
+> **Note:** Use either an agent integration or the GitHub Action, not both. If both are active, codiff detects the redundancy automatically and the action stays silent when the agent has already embedded a diagram in the PR description.
 
 | Agent | MCP config | Instructions file |
 |---|---|---|
 | `claude` | `.mcp.json` | `CLAUDE.md` |
 | `codex` | `.codex/config.toml` | `AGENTS.md` |
-| `gemini` | `~/.gemini/settings.json`  | `GEMINI.md` |
-| `vibe` | `~/.vibe/config.toml`  | — |
+| `gemini` | `~/.gemini/settings.json` | `GEMINI.md` |
+| `vibe` | `~/.vibe/config.toml` | — |
+| `github-actions` | — | `.github/workflows/codiff.yml` |
 
 
 Here's the output of `codiff diff --base b8dde67 --head d25c385 --format mermaid` run on codiff's own codebase:
