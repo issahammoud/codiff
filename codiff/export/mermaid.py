@@ -473,6 +473,16 @@ def render_mermaid(result: AnalysisResult) -> str:
         _build_diagram(d2_body, d2_styles, d2_del, d2_del_styles, init=_INIT_GRID),
     ]
     output = "\n\n".join(d for d in diagrams if d is not None)
-    if output:
-        output += "\n\n<!-- codiff-mermaid -->"
+    if not output:
+        return output
+
+    s = result.summary
+    parts = (
+        ([f"{s.added_functions} added"] if s.added_functions else [])
+        + ([f"{s.modified_functions} modified"] if s.modified_functions else [])
+        + ([f"{s.removed_functions} removed"] if s.removed_functions else [])
+    )
+    n = len(s.modules_touched)
+    summary = " · ".join(parts) + f" across {n} file{'s' if n != 1 else ''}"
+    output = f"{summary}\n\n{output}\n\n<!-- codiff-mermaid -->"
     return output
