@@ -9,6 +9,7 @@ The only responsibilities here are:
 
 import logging
 import os
+import subprocess
 import tarfile
 import tempfile
 
@@ -50,7 +51,14 @@ def ensure_indexed(repo_path: str, ref: str = "HEAD", max_workers: int = 4) -> s
         _full_index(repo_path, db_path, ref, sha, max_workers=max_workers)
     else:
         logger.info("DB at %s — incremental update to %s", current[:8], sha[:8])
-        _incremental_update_db(repo_path, db_path, current, sha, max_workers=max_workers)
+        try:
+            _incremental_update_db(repo_path, db_path, current, sha, max_workers=max_workers)
+        except subprocess.CalledProcessError:
+            logger.warning(
+                "Incremental update failed (SHA %s unreachable) — falling back to full re-index",
+                current[:8],
+            )
+            _full_index(repo_path, db_path, ref, sha, max_workers=max_workers)
 
     return sha
 
