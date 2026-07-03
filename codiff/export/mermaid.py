@@ -483,6 +483,6 @@ def render_mermaid(result: AnalysisResult) -> str:
         + ([f"{s.removed_functions} removed"] if s.removed_functions else [])
     )
     n = len(s.modules_touched)
-    summary = " · ".join(parts) + f" across {n} file{'s' if n != 1 else ''}"
+    summary = " · ".join(parts) + f" functions across {n} file{'s' if n != 1 else ''}"
     output = f"{summary}\n\n{output}\n\n<!-- codiff-mermaid -->"
     return output
