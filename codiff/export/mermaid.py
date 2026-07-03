@@ -472,4 +472,7 @@ def render_mermaid(result: AnalysisResult) -> str:
         _build_diagram(d1_body, d1_styles, d1_del, d1_del_styles, edge_lines),
         _build_diagram(d2_body, d2_styles, d2_del, d2_del_styles, init=_INIT_GRID),
     ]
-    return "\n\n".join(d for d in diagrams if d is not None)
+    output = "\n\n".join(d for d in diagrams if d is not None)
+    if output:
+        output += "\n\n<!-- codiff-mermaid -->"
+    return output
