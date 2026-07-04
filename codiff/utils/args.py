@@ -64,10 +64,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     diff_parser.add_argument(
         "--format",
-        choices=["terminal", "mermaid", "json"],
+        choices=["terminal", "mermaid", "json", "svg"],
         default="terminal",
         metavar="FORMAT",
-        help="Output format: terminal (default), mermaid, or json",
+        help="Output format: terminal (default), mermaid, json, or svg",
     )
     diff_parser.add_argument(
         "--repo",
