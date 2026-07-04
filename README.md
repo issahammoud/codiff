@@ -84,11 +84,7 @@ jobs:
       - uses: issahammoud/codiff-action@v1
 ```
 
-Commit and push the file to activate the action. Every pull request will then receive a comment like:
-
-> **3 added · 5 modified functions across 4 files**
->
-> *(Mermaid diagram showing which functions changed and how they connect)*
+Commit and push the file to activate the action.
 
 > **Note:** Use either the GitHub Action or an AI coding agent integration, not both. If both are active, codiff detects the redundancy automatically and the action stays silent when the agent has already embedded a diagram in the PR description.
 
