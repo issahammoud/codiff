@@ -1,5 +1,8 @@
 # codiff
 
+[![PyPI](https://img.shields.io/pypi/v/codiff)](https://pypi.org/project/codiff/)
+[![GitHub Marketplace](https://img.shields.io/badge/GitHub%20Marketplace-codiff%20action-blue?logo=github)](https://github.com/marketplace/actions/codiff-action)
+
 A structural call-graph diff tool for multi-language codebases, built to work with coding agents.
 
 Instead of a line diff, codiff shows what changed **at the function level**: which functions were added and where they hook into existing code, which were modified, which were removed — with call relationships mapped across files.
@@ -53,23 +56,54 @@ codiff diff --base main --format mermaid > mermaid.md
 
 Open `mermaid.md` in any Markdown previewer (VS Code, GitHub, etc.) to visualise the diagram.
 
+## GitHub Action
+
+codiff is available as a GitHub Action that posts a structural diff comment on every pull request — no AI coding agent required. The comment is created when the PR opens and updated on every subsequent push.
+
+Run once in your repository to set it up:
+
+```bash
+codiff init --agent github-actions
+```
+
+This creates `.github/workflows/codiff.yml`:
+
+```yaml
+name: codiff
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+jobs:
+  codiff:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: issahammoud/codiff-action@v1
+```
+
+Commit and push the file to activate the action. Every pull request will then receive a comment like:
+
+> **3 added · 5 modified functions across 4 files**
+>
+> *(Mermaid diagram showing which functions changed and how they connect)*
+
+> **Note:** Use either the GitHub Action or an AI coding agent integration, not both. If both are active, codiff detects the redundancy automatically and the action stays silent when the agent has already embedded a diagram in the PR description.
+
 ## Agent integration (MCP)
 
 Run once per project to wire codiff into your coding agent:
 
 ```bash
-codiff init --agent claude        # Claude Code
-codiff init --agent codex         # OpenAI Codex CLI
-codiff init --agent gemini        # Gemini CLI
-codiff init --agent vibe          # Mistral Vibe
-codiff init --agent github-actions  # GitHub Actions
+codiff init --agent claude      # Claude Code
+codiff init --agent codex       # OpenAI Codex CLI
+codiff init --agent gemini      # Gemini CLI
+codiff init --agent vibe        # Mistral Vibe
 ```
 
 This writes the MCP server config and a project instructions file that tells the agent to call `codiff_diff` when creating pull requests. The agent then automatically embeds a structural diagram in every PR description.
-
-The `github-actions` option creates `.github/workflows/codiff.yml`, which posts the diagram as a PR comment on every pull request — no AI coding agent required.
-
-> **Note:** Use either an agent integration or the GitHub Action, not both. If both are active, codiff detects the redundancy automatically and the action stays silent when the agent has already embedded a diagram in the PR description.
 
 | Agent | MCP config | Instructions file |
 |---|---|---|
@@ -77,7 +111,6 @@ The `github-actions` option creates `.github/workflows/codiff.yml`, which posts 
 | `codex` | `.codex/config.toml` | `AGENTS.md` |
 | `gemini` | `~/.gemini/settings.json` | `GEMINI.md` |
 | `vibe` | `~/.vibe/config.toml` | — |
-| `github-actions` | — | `.github/workflows/codiff.yml` |
 
 
 Here's the output of `codiff diff --base b8dde67 --head d25c385 --format mermaid` run on codiff's own codebase:
