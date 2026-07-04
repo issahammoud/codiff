@@ -454,7 +454,7 @@ class TestRunDiff:
         mock_ensure.assert_called_once()
         assert mock_ensure.call_args.args[1] == "HEAD"
 
-    def test_two_ref_path_anchors_db_at_head(self, tmp_path):
+    def test_two_ref_path_anchors_db_at_base(self, tmp_path):
         with (
             patch("codiff.diff.indexer.ensure_indexed", return_value="abc" * 13) as mock_ensure,
             patch("codiff.db.get_db_path", return_value=":memory:"),
@@ -467,7 +467,7 @@ class TestRunDiff:
             patch("codiff.export.render_terminal"),
         ):
             _run_diff(str(tmp_path), "v1", head_ref="v2")
-        assert mock_ensure.call_args.args[1] == "HEAD"
+        assert mock_ensure.call_args.args[1] == "v1"
         assert mock_build.call_count == 2  # once for base, once for head
 
     def test_fmt_json_prints_output(self, tmp_path, capsys):
