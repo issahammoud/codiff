@@ -27,7 +27,7 @@ def compute_diff(
     log.info("Diffing %s → %s", base_ref, head_ref or "working tree")
 
     t = time.perf_counter()
-    db_sha = ensure_indexed(repo_path, "HEAD", max_workers=max_workers)
+    db_sha = ensure_indexed(repo_path, base_ref, max_workers=max_workers)
     log.debug("[timing] ensure_indexed: %.2fs", time.perf_counter() - t)
 
     db = get_db_path(repo_path)
