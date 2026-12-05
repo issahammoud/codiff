@@ -22,12 +22,12 @@ classifiers = [
 ]
 dependencies = [
     "sqlalchemy>=2.0.25",
-    "tree-sitter>=0.24.0",
+    "tree-sitter>=0.24.0,<0.26",
     "tree-sitter-python>=0.23.6",
     "tree-sitter-typescript>=0.23.2",
     "pathspec>=0.12.0",
     "rich>=13.0.0",
-    "mcp>=1.0.0",
+    "mcp>=1.0.0,<2",
     "pyyaml>=6.0",
     "tomli-w>=1.0.0",
 ]
