@@ -63,8 +63,88 @@ class TypeScriptParser(LanguageParser):
         self._path_aliases = self._load_path_aliases(repo_path)
         return super().build_modules_dict(repo_path, gitignore)
 
-    def build_package_exports(self, repo_path: Path, gitignore=None) -> dict[str, str]:
-        return {}
+    def build_reexports(
+        self, repo_path: Path, gitignore=None, modules_dict: "dict[str, str] | None" = None
+    ) -> tuple[dict[str, str], dict[str, list[str]]]:
+        """Scan barrel files (index.ts / index.tsx) for what they re-export.
+
+        Keys are the barrel's module id (``src.components.index``), which is
+        what an ``import { x } from './components'`` resolves to:
+
+            export { a, b as c } from './x'      → index.a → x.a,  index.c → x.b
+            export { default as Btn } from './B' → index.Btn → B.Btn
+            import { a } from './x'; export { a } → index.a → x.a
+            export * as NS from './x'            → index.NS → x
+            export * from './x'                  → star: index → [x]
+
+        Default exports map to ``module.<alias>``, matching how default
+        imports are resolved (the local name is assumed to be the function's).
+        """
+        if modules_dict is None:
+            modules_dict = self.build_modules_dict(repo_path, gitignore)
+
+        package_exports: dict[str, str] = {}
+        star_exports: dict[str, list[str]] = {}
+        for rel, file in self._iter_source_files(repo_path, gitignore):
+            if not self._is_package_init(file):
+                continue
+            try:
+                source = (Path(repo_path) / rel).read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            barrel = self.file_to_module_id(rel)
+            imports = self.parse_imports(source, modules_dict, rel)
+            tree = self.parser.parse(bytes(source, "utf8"))
+            for stmt in tree.root_node.children:
+                if stmt.type == "export_statement":
+                    self._collect_reexports(
+                        stmt, barrel, rel, modules_dict, imports, package_exports, star_exports
+                    )
+        return package_exports, star_exports
+
+    def _collect_reexports(
+        self,
+        stmt,
+        barrel: str,
+        rel: str,
+        modules_dict: dict,
+        imports: dict,
+        package_exports: dict[str, str],
+        star_exports: dict[str, list[str]],
+    ) -> None:
+        source_node = next((c for c in stmt.named_children if c.type == "string"), None)
+        source_module = None
+        if source_node is not None and source_node.text is not None:
+            source_module = self._resolve_ts_import_source(
+                source_node.text.decode("utf-8"), rel, modules_dict
+            )
+            if source_module is None:
+                return  # external package
+
+        for child in stmt.children:
+            if child.type == "export_clause":
+                for spec in child.named_children:
+                    if spec.type != "export_specifier":
+                        continue
+                    names = [n.text.decode("utf-8") for n in spec.named_children if n.text]
+                    if not names:
+                        continue
+                    orig, alias = names[0], names[-1]
+                    if source_module is not None:
+                        target = f"{source_module}.{alias if orig == 'default' else orig}"
+                    elif orig in imports:  # import { a } from './x'; export { a }
+                        target = imports[orig]
+                    else:
+                        continue  # local declaration: already reachable as barrel.<name>
+                    package_exports[f"{barrel}.{alias}"] = target
+            elif child.type == "namespace_export" and source_module is not None:
+                names = [n.text.decode("utf-8") for n in child.named_children if n.text]
+                if names:
+                    package_exports[f"{barrel}.{names[-1]}"] = source_module
+            elif child.type == "*" and source_module is not None:
+                modules = star_exports.setdefault(barrel, [])
+                if source_module not in modules:
+                    modules.append(source_module)
 
     def _extra_exclude_dirs(self) -> set[str]:
         return {".next", ".nuxt", ".cache", ".turbo", "coverage", ".jest-cache"}

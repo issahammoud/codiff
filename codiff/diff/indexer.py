@@ -15,6 +15,8 @@ import tempfile
 
 from codiff.db import get_db_path
 from codiff.db.operations import (
+    INDEX_FORMAT_VERSION,
+    discard_if_outdated,
     get_indexed_sha,
     load_snapshot,
     update_sha,
@@ -32,6 +34,7 @@ current_indexed_sha = get_indexed_sha
 def ensure_indexed(repo_path: str, ref: str = "HEAD", max_workers: int = 4) -> str:
     """Ensure .codiff.db is indexed at *ref*.
 
+    - DB written with another index format: discarded, then full index.
     - Empty DB: full parse and index.
     - SHA changed: incremental update (re-parse changed files + stale callers).
     - Same SHA: no-op.
@@ -41,6 +44,8 @@ def ensure_indexed(repo_path: str, ref: str = "HEAD", max_workers: int = 4) -> s
     repo_path = os.path.abspath(repo_path)
     db_path = get_db_path(repo_path)
     sha = resolve_sha(repo_path, ref)
+    if discard_if_outdated(db_path):
+        logger.info("DB uses an older index format — rebuilding (format %d)", INDEX_FORMAT_VERSION)
     current = get_indexed_sha(db_path)
     if current == sha:
         logger.info("DB already at %s — skipping re-index", sha[:8])
@@ -90,14 +95,14 @@ def _full_index(repo_path: str, db_path: str, ref: str, sha: str, max_workers: i
 def _incremental_update_db(
     repo_path: str, db_path: str, db_sha: str, new_sha: str, max_workers: int = 4
 ) -> None:
-    """Update the DB from db_sha to HEAD incrementally.
+    """Update the DB from db_sha to new_sha incrementally.
 
-    Re-parses files changed between db_sha and HEAD. If function IDs were deleted
+    Re-parses files changed between db_sha and new_sha. If function IDs were deleted
     or renamed, also re-parses files whose call references became stale.
     """
-    from codiff.diff.snapshot import _ClassStub, _NodeStub, _parse_and_expand_stale
+    from codiff.diff.snapshot import _parse_and_expand_stale
 
-    changed_files = changed_files_between(repo_path, db_sha, "HEAD")
+    changed_files = changed_files_between(repo_path, db_sha, new_sha)
     if not changed_files:
         update_sha(db_path, new_sha)
         return
@@ -110,24 +115,13 @@ def _incremental_update_db(
     )
 
     db_snapshot = load_snapshot(db_path)
-    node_stubs = [_NodeStub(n) for n in db_snapshot.nodes.values()]
-    class_stubs = [_ClassStub(cid, supers) for cid, supers in db_snapshot.class_parents.items()]
-    old_ids_in_changed: set[str] = {
-        nid for nid, node in db_snapshot.nodes.items() if node.file_path in changed_files
-    }
 
-    tar_archive = git_archive(repo_path, "HEAD")
+    tar_archive = git_archive(repo_path, new_sha)
     with tempfile.TemporaryDirectory(prefix="codiff_inc_") as tmpdir:
         with tarfile.open(fileobj=tar_archive) as tf:
             tf.extractall(tmpdir, filter="data")
         fresh, files_to_update = _parse_and_expand_stale(
-            tmpdir,
-            set(changed_files),
-            old_ids_in_changed,
-            db_snapshot,
-            node_stubs,
-            class_stubs,
-            max_workers,
+            tmpdir, set(changed_files), db_snapshot, max_workers
         )
 
     old_func_ids: set[str] = {

@@ -5,7 +5,6 @@ Python-specific query definitions, AST node handling, call extraction, import
 resolution, and docstring parsing.
 """
 
-import re
 from pathlib import Path
 
 import tree_sitter_python as tspython
@@ -33,64 +32,76 @@ class PythonParser(LanguageParser):
     # ------------------------------------------------------------------
 
     def file_to_module_id(self, rel_path: str) -> str:
-        """'pkg/sub/mod.py' → 'pkg.sub.mod'"""
-        return rel_path.replace("/", ".").replace(".py", "")
+        """'pkg/sub/mod.py' → 'pkg.sub.mod'
+
+        Only the trailing extension is stripped: a plain ``replace(".py", "")``
+        would also eat ``.py`` inside the path (``languages/python/x.py`` →
+        ``languagesthon.x``) or names (``_id`` of method ``pytest_x``).
+        """
+        return rel_path.removesuffix(".py").replace("/", ".")
 
     def _is_package_init(self, filename: str) -> bool:
         return filename == "__init__.py"
 
-    def build_package_exports(self, repo_path: Path, gitignore=None) -> dict[str, str]:
-        """Scan __init__.py files for re-exports (from .sub import name)."""
-        import os
+    def build_reexports(
+        self, repo_path: Path, gitignore=None, modules_dict: "dict[str, str] | None" = None
+    ) -> tuple[dict[str, str], dict[str, list[str]]]:
+        """Scan every __init__.py for names it makes importable from the package.
 
-        from codiff.utils.files import is_venv_dir
-        from codiff.utils.git import is_dir_ignored
+        Any name an __init__.py imports is reachable as ``package.name``, so the
+        file's imports are read with the same extractor used for normal files.
+        That covers relative and absolute re-exports, aliases and submodules:
+
+            from .util import helper            → pkg.helper  → pkg.util.helper
+            from pkg.util import helper as h    → pkg.h       → pkg.util.helper
+            from . import util                  → pkg.util    → pkg.util
+            from .util import *                 → star: pkg   → [pkg.util]
+        """
+        if modules_dict is None:
+            modules_dict = self.build_modules_dict(repo_path, gitignore)
 
         package_exports: dict[str, str] = {}
-        repo_str = str(repo_path)
-
-        for root, dirs, files in os.walk(repo_path):
-            dirs[:] = [
-                d
-                for d in dirs
-                if d not in self.exclude_dirs
-                and not is_venv_dir(root, d)
-                and not is_dir_ignored(gitignore, repo_str, root, d)
-            ]
-            if "__init__.py" not in files:
+        star_exports: dict[str, list[str]] = {}
+        for rel, file in self._iter_source_files(repo_path, gitignore):
+            if not self._is_package_init(file):
                 continue
-            init_path = Path(root) / "__init__.py"
-            rel_dir = str(init_path.parent.relative_to(repo_path))
-            package_name = "" if rel_dir == "." else rel_dir.replace("/", ".")
             try:
-                content = init_path.read_text(encoding="utf-8", errors="ignore")
-                pattern = r"from\s+\.(\w+)\s+import\s+(?:\(([^)]+)\)|([^(\n]+))"
-                for match in re.finditer(pattern, content, re.DOTALL):
-                    submodule = match.group(1)
-                    names_str = re.sub(r"#[^\n]*", "", match.group(2) or match.group(3))
-                    for part in names_str.split(","):
-                        part = part.strip()
-                        if not part:
-                            continue
-                        if " as " in part:
-                            orig, alias = part.split(" as ")
-                            orig, alias = orig.strip(), alias.strip()
-                        else:
-                            orig = alias = part
-                        if not re.match(r"^[a-zA-Z_]\w*$", orig or ""):
-                            continue
-                        if not re.match(r"^[a-zA-Z_]\w*$", alias or ""):
-                            continue
-                        if package_name:
-                            package_exports[f"{package_name}.{alias}"] = (
-                                f"{package_name}.{submodule}.{orig}"
-                            )
-                        else:
-                            package_exports[alias] = f"{submodule}.{orig}"
-            except Exception:
-                pass
+                source = (Path(repo_path) / rel).read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            module_id = self.file_to_module_id(rel)
+            package = module_id[: -len("__init__")].rstrip(".")
+            prefix = f"{package}." if package else ""
+            for alias, target in self.parse_imports(source, modules_dict, rel).items():
+                package_exports[prefix + alias] = target
+            stars = self._star_import_modules(source, modules_dict, rel)
+            if stars:
+                star_exports[package] = stars
+        return package_exports, star_exports
 
-        return package_exports
+    def _star_import_modules(self, source: str, modules_dict: dict, rel_path: str) -> list[str]:
+        """Module ids named by ``from X import *`` statements in *source*."""
+        tree = self.parser.parse(bytes(source, "utf8"))
+        modules: list[str] = []
+        stack = [tree.root_node]
+        while stack:
+            node = stack.pop()
+            if node.type == "import_from_statement" and any(
+                c.type == "wildcard_import" for c in node.children
+            ):
+                module_node = node.child_by_field_name("module_name")
+                if module_node is None or module_node.text is None:
+                    continue
+                text = module_node.text.decode("utf-8")
+                if module_node.type == "relative_import":
+                    name = self._resolve_relative_import(text, rel_path, modules_dict)
+                else:
+                    name = text
+                if name and name in modules_dict and modules_dict[name] not in modules:
+                    modules.append(modules_dict[name])
+                continue
+            stack.extend(reversed(node.children))
+        return modules
 
     def _extra_exclude_dirs(self) -> set[str]:
         return {
@@ -226,10 +237,8 @@ class PythonParser(LanguageParser):
 
         decorators, class_name, nested = self._get_function_context(func_node)
 
-        _id = relative_path + "/" + class_name + "." if class_name else relative_path + "/"
-        _id = _id + nested + "." if nested else _id
-        _id = _id + func_name
-        _id = _id.replace("/", ".").replace(".py", "")
+        module_id = self.file_to_module_id(relative_path)
+        _id = ".".join(p for p in (module_id, class_name, nested, func_name) if p)
 
         var_types, var_sources = self.extract_variable_assignments(body_node)
         param_names = {p.name for p in parameters if p.name}
@@ -793,7 +802,7 @@ class PythonParser(LanguageParser):
         if docstring_node:
             docstring = docstring_node.text.decode("utf-8")
 
-        _id = (relative_path + "/" + class_name).replace("/", ".").replace(".py", "")
+        _id = f"{self.file_to_module_id(relative_path)}.{class_name}"
 
         return ClassChunk(
             id=_id,
@@ -881,7 +890,7 @@ class PythonParser(LanguageParser):
                 break
 
         relative_module_name = relative_module_text[dot_count:]
-        current_module = current_file_path.replace("/", ".").replace(".py", "")
+        current_module = self.file_to_module_id(current_file_path)
         current_parts = current_module.split(".")
 
         if dot_count > len(current_parts):

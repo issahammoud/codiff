@@ -445,7 +445,10 @@ class TestRunDiff:
             patch("codiff.diff.indexer.ensure_indexed", return_value="abc" * 13) as mock_ensure,
             patch("codiff.db.get_db_path", return_value=":memory:"),
             patch("codiff.diff.snapshot.load_from_db", return_value=_fake_snap()),
-            patch("codiff.diff.snapshot.build_snapshot_incremental", return_value=_fake_snap()),
+            patch(
+                "codiff.diff.snapshot.build_snapshot_pair",
+                return_value=(_fake_snap(), _fake_snap()),
+            ),
             patch("codiff.diff.differ.diff_snapshots", return_value=MagicMock()),
             patch("codiff.diff.analysis.analyze", return_value=_fake_result()),
             patch("codiff.export.render_terminal"),
@@ -460,7 +463,8 @@ class TestRunDiff:
             patch("codiff.db.get_db_path", return_value=":memory:"),
             patch("codiff.diff.snapshot.load_from_db", return_value=_fake_snap()),
             patch(
-                "codiff.diff.snapshot.build_snapshot_incremental", return_value=_fake_snap()
+                "codiff.diff.snapshot.build_snapshot_pair",
+                return_value=(_fake_snap(), _fake_snap()),
             ) as mock_build,
             patch("codiff.diff.differ.diff_snapshots", return_value=MagicMock()),
             patch("codiff.diff.analysis.analyze", return_value=_fake_result()),
@@ -468,14 +472,18 @@ class TestRunDiff:
         ):
             _run_diff(str(tmp_path), "v1", head_ref="v2")
         assert mock_ensure.call_args.args[1] == "v1"
-        assert mock_build.call_count == 2  # once for base, once for head
+        mock_build.assert_called_once()
+        assert mock_build.call_args.args[3] == "v2"  # head_ref; base is the DB anchor
 
     def test_fmt_json_prints_output(self, tmp_path, capsys):
         with (
             patch("codiff.diff.indexer.ensure_indexed"),
             patch("codiff.db.get_db_path", return_value=":memory:"),
             patch("codiff.diff.snapshot.load_from_db", return_value=_fake_snap()),
-            patch("codiff.diff.snapshot.build_snapshot_incremental", return_value=_fake_snap()),
+            patch(
+                "codiff.diff.snapshot.build_snapshot_pair",
+                return_value=(_fake_snap(), _fake_snap()),
+            ),
             patch("codiff.diff.differ.diff_snapshots", return_value=MagicMock()),
             patch("codiff.diff.analysis.analyze", return_value=_fake_result()),
             patch("codiff.export.render_json", return_value='{"ok": true}'),
@@ -488,7 +496,10 @@ class TestRunDiff:
             patch("codiff.diff.indexer.ensure_indexed"),
             patch("codiff.db.get_db_path", return_value=":memory:"),
             patch("codiff.diff.snapshot.load_from_db", return_value=_fake_snap()),
-            patch("codiff.diff.snapshot.build_snapshot_incremental", return_value=_fake_snap()),
+            patch(
+                "codiff.diff.snapshot.build_snapshot_pair",
+                return_value=(_fake_snap(), _fake_snap()),
+            ),
             patch("codiff.diff.differ.diff_snapshots", return_value=MagicMock()),
             patch("codiff.diff.analysis.analyze", return_value=_fake_result()),
             patch("codiff.export.render_mermaid", return_value="```mermaid\n```"),
@@ -507,7 +518,10 @@ class TestRunDiff:
             patch("codiff.diff.indexer.ensure_indexed"),
             patch("codiff.db.get_db_path", return_value=":memory:"),
             patch("codiff.diff.snapshot.load_from_db", return_value=_fake_snap()),
-            patch("codiff.diff.snapshot.build_snapshot_incremental", return_value=_fake_snap()),
+            patch(
+                "codiff.diff.snapshot.build_snapshot_pair",
+                return_value=(_fake_snap(), _fake_snap()),
+            ),
             patch("codiff.diff.differ.diff_snapshots", return_value=MagicMock()),
             patch("codiff.diff.analysis.analyze", return_value=result),
             patch("codiff.export.render_terminal"),

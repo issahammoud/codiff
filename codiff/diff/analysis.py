@@ -32,7 +32,10 @@ def analyze(
         added=_added(diff, added_ids, head, head_reverse),
         modified=_modified(diff, added_ids, base, head, head_reverse),
         removed=_removed(diff, base_reverse),
-        class_parents=head.class_parents,
+        # Snapshots list every class (parentless ones with []) for the resolver's
+        # class index; the report only needs actual inheritance. Sorted so the
+        # output does not depend on DB row order.
+        class_parents={cid: ps for cid, ps in sorted(head.class_parents.items()) if ps},
     )
 
 

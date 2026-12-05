@@ -21,7 +21,7 @@ def compute_diff(
     from codiff.diff.analysis import analyze
     from codiff.diff.differ import diff_snapshots
     from codiff.diff.indexer import ensure_indexed
-    from codiff.diff.snapshot import build_snapshot_incremental, load_from_db
+    from codiff.diff.snapshot import build_snapshot_pair, load_from_db
 
     repo_path = os.path.abspath(repo_path)
     log.info("Diffing %s → %s", base_ref, head_ref or "working tree")
@@ -37,20 +37,17 @@ def compute_diff(
         "[timing] load_from_db: %.2fs  (%d nodes)", time.perf_counter() - t, len(db_snapshot.nodes)
     )
 
+    # The DB is anchored at base_ref, so db_sha *is* the base. Both sides are
+    # built together so the changed files are resolved identically on each.
     t = time.perf_counter()
-    base = build_snapshot_incremental(
-        repo_path, db_snapshot, db_sha, base_ref, max_workers=max_workers
-    )
-    log.debug(
-        "[timing] build base snapshot: %.2fs  (%d nodes)", time.perf_counter() - t, len(base.nodes)
-    )
-
-    t = time.perf_counter()
-    head = build_snapshot_incremental(
+    base, head = build_snapshot_pair(
         repo_path, db_snapshot, db_sha, head_ref, max_workers=max_workers
     )
     log.debug(
-        "[timing] build head snapshot: %.2fs  (%d nodes)", time.perf_counter() - t, len(head.nodes)
+        "[timing] build snapshots: %.2fs  (base %d nodes, head %d nodes)",
+        time.perf_counter() - t,
+        len(base.nodes),
+        len(head.nodes),
     )
 
     t = time.perf_counter()

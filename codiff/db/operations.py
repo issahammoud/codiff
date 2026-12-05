@@ -13,14 +13,27 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING, Generator
 
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, load_only, sessionmaker
 
 from codiff.db.engine import make_sync_engine
-from codiff.db.models import Base, CallEdge, Class, CommitMeta, Function, Repository
+from codiff.db.models import Base, CallEdge, Class, CommitMeta, Function, IndexMeta, Repository
 from codiff.schema.diff import GraphSnapshot, NodeInfo
 
 if TYPE_CHECKING:
     from codiff.languages.repository import ParsedRepository
+
+
+# Version of what the indexer writes. Bump it whenever a change makes rows
+# written by an older codiff wrong for the current one: function/class id
+# format, resolution rules that change stored ``calls``, or the table schema.
+# A database with any other version (or none: written before versioning) is
+# discarded and rebuilt from scratch instead of being updated incrementally.
+#   1 — implicit, before versioning
+#   2 — module ids strip only the trailing ".py"; imports resolved per file
+INDEX_FORMAT_VERSION = 2
+
+_INDEX_FORMAT_KEY = "index_format"
 
 
 # ---------------------------------------------------------------------------
@@ -63,6 +76,32 @@ def get_indexed_sha(db_path: str) -> str | None:
         return None
 
 
+def get_index_format(db_path: str) -> int | None:
+    """Return the index format stored in *db_path*, or None if missing/unknown."""
+    if not os.path.exists(db_path):
+        return None
+    try:
+        with _session(db_path) as db:
+            row = db.get(IndexMeta, _INDEX_FORMAT_KEY)
+            return int(row.value) if row else None
+    except (SQLAlchemyError, ValueError):
+        return None  # no index_meta table (older DB), or a corrupt value
+
+
+def discard_if_outdated(db_path: str) -> bool:
+    """Delete *db_path* if it was written with another index format.
+
+    Returns True when a database was discarded. The file is removed rather
+    than emptied so that older table layouts do not survive either.
+    """
+    if not os.path.exists(db_path) or get_index_format(db_path) == INDEX_FORMAT_VERSION:
+        return False
+    for path in (db_path, db_path + "-wal", db_path + "-shm"):
+        if os.path.exists(path):
+            os.remove(path)
+    return True
+
+
 def load_snapshot(db_path: str) -> GraphSnapshot:
     """Load the indexed snapshot from the SQLite database, including resolved edges."""
     snapshot = GraphSnapshot()
@@ -94,8 +133,7 @@ def load_snapshot(db_path: str) -> GraphSnapshot:
                 code=func.code or "",
             )
         for cls in db.query(Class).options(load_only(Class.class_id, Class.superclasses)).all():
-            if cls.superclasses:
-                snapshot.class_parents[cls.class_id] = list(cls.superclasses)
+            snapshot.class_parents[cls.class_id] = list(cls.superclasses or [])
 
     all_ids = set(snapshot.nodes)
     for node in snapshot.nodes.values():
@@ -134,6 +172,7 @@ def write_full_snapshot(db_path: str, parsed: ParsedRepository, sha: str) -> Non
         repo.total_classes = len(parsed.classes)
         repo.is_parsed = True
         db.add(CommitMeta(commit_sha=sha))
+        db.merge(IndexMeta(key=_INDEX_FORMAT_KEY, value=str(INDEX_FORMAT_VERSION)))
 
 
 def write_incremental(
