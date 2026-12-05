@@ -18,17 +18,30 @@ from abc import ABC, abstractmethod
 from concurrent.futures import ProcessPoolExecutor
 from typing import Dict, List
 
-# Set to the active resolver instance before creating the worker pool so that
-# forked worker processes inherit it via copy-on-write without pickling.
+from codiff.utils.processes import mp_context
+
+# The resolver instance used by _resolve_batch_mp. In worker processes it is
+# set once per process by _init_resolver_worker (the pool initializer); in the
+# sequential path it is set directly by resolve_all_calls.
 _mp_resolver_instance: "BaseCallResolver | None" = None
 
 
+def _init_resolver_worker(resolver: "BaseCallResolver") -> None:
+    """Pool initializer: stash the resolver in the worker's module global.
+
+    Under ``fork`` the argument is inherited copy-on-write (no pickling);
+    under ``spawn`` (macOS, Windows) it is pickled once per worker process.
+    """
+    global _mp_resolver_instance
+    _mp_resolver_instance = resolver
+
+
 def _resolve_batch_mp(func_indices: list) -> list:
-    """Resolve a batch of functions by index in a forked worker process.
+    """Resolve a batch of functions by index, in a worker or inline.
 
     Returns [(func_id, resolved_calls)] — only strings, cheap to pickle back.
-    The resolver state (lookup dicts, function list) is inherited from the
-    parent process via fork/CoW; no pickling of FunctionChunk objects needed.
+    Workers receive indices into resolver.functions rather than FunctionChunk
+    objects, so each task payload stays small.
     """
     assert _mp_resolver_instance is not None
     resolver: "BaseCallResolver" = _mp_resolver_instance
@@ -102,6 +115,21 @@ class BaseCallResolver(ABC):
                     self.subclass_map[parent].add(cls.name)
 
     # ------------------------------------------------------------------
+    # Pickling (needed to ship the resolver to ``spawn`` worker processes)
+    # ------------------------------------------------------------------
+
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        # threading.local cannot be pickled; it only holds per-call recursion
+        # guards, so each process simply starts with a fresh one.
+        state.pop("_mro_tls", None)
+        return state
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        self._mro_tls = threading.local()
+
+    # ------------------------------------------------------------------
     # Abstract interface
     # ------------------------------------------------------------------
 
@@ -153,9 +181,8 @@ class BaseCallResolver(ABC):
             return []
 
         # Map each function object to its position in self.functions.
-        # Workers receive indices (ints) rather than FunctionChunk objects so
-        # the fork-inherited resolver state is used directly — no pickling of
-        # the large function list.
+        # Workers receive indices (ints) rather than FunctionChunk objects; the
+        # resolver itself reaches each worker once, via the pool initializer.
         func_index_map = {id(f): i for i, f in enumerate(self.functions)}
         indices = [func_index_map[id(f)] for f in to_resolve]
 
@@ -173,7 +200,12 @@ class BaseCallResolver(ABC):
                     for func_id, resolved_calls in _resolve_batch_mp(batch):
                         id_to_func[func_id].calls = resolved_calls
             else:
-                with ProcessPoolExecutor(max_workers=max_workers) as pool:
+                with ProcessPoolExecutor(
+                    max_workers=max_workers,
+                    mp_context=mp_context(),
+                    initializer=_init_resolver_worker,
+                    initargs=(self,),
+                ) as pool:
                     for batch_result in pool.map(_resolve_batch_mp, batches, chunksize=1):
                         for func_id, resolved_calls in batch_result:
                             id_to_func[func_id].calls = resolved_calls

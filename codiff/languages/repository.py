@@ -23,6 +23,7 @@ from codiff.languages.typescript.parser import TypeScriptParser, TypeScriptXPars
 from codiff.schema.parsing import ClassChunk, FunctionChunk
 from codiff.utils.files import is_venv_dir
 from codiff.utils.git import is_dir_ignored, load_gitignore
+from codiff.utils.processes import mp_context
 
 logger = logging.getLogger(__name__)
 
@@ -178,6 +179,7 @@ def parse_repository(
         chunksize = max(1, len(pending) // (max_workers * 8))
         with ProcessPoolExecutor(
             max_workers=max_workers,
+            mp_context=mp_context(),
             initializer=_init_mp_worker,
             initargs=(modules_dict,),
         ) as pool:
