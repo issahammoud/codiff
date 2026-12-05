@@ -13,6 +13,7 @@ Color scheme
 - Existing / pre-diff functions are rendered dim (gray).
 """
 
+import os
 from collections import defaultdict
 from typing import Optional
 
@@ -145,7 +146,7 @@ def _display_name(fn: object) -> str:
     # Detect nested: strip the module prefix (derived from file_path) and check
     # if what remains is "outer.inner" rather than a bare function name.
     file_path = getattr(fn, "file_path", "")
-    module = file_path.replace("/", ".").replace(".py", "")
+    module = os.path.splitext(file_path)[0].replace("/", ".")
     if function_id.startswith(module + "."):
         remaining = function_id[len(module) + 1 :]  # e.g. "build_from_path.walk"
         parts = remaining.split(".")
@@ -658,7 +659,7 @@ def _build_file_panel(
     # ── Detect intra-file relationships ──────────────────────────────────────
     # class_name → list of (rel_type, target_class_name) for classes in this file
     all_class_names = {cn for cn in class_buckets if cn is not None}
-    file_module = file_path.replace("/", ".").replace(".py", "")
+    file_module = os.path.splitext(file_path)[0].replace("/", ".")
 
     # Inheritance: use class_parents (ClassChunk.superclasses)
     intra_inherit: dict[str, list[str]] = defaultdict(list)

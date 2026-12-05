@@ -15,6 +15,8 @@ import tempfile
 
 from codiff.db import get_db_path
 from codiff.db.operations import (
+    INDEX_FORMAT_VERSION,
+    discard_if_outdated,
     get_indexed_sha,
     load_snapshot,
     update_sha,
@@ -32,6 +34,7 @@ current_indexed_sha = get_indexed_sha
 def ensure_indexed(repo_path: str, ref: str = "HEAD", max_workers: int = 4) -> str:
     """Ensure .codiff.db is indexed at *ref*.
 
+    - DB written with another index format: discarded, then full index.
     - Empty DB: full parse and index.
     - SHA changed: incremental update (re-parse changed files + stale callers).
     - Same SHA: no-op.
@@ -41,6 +44,8 @@ def ensure_indexed(repo_path: str, ref: str = "HEAD", max_workers: int = 4) -> s
     repo_path = os.path.abspath(repo_path)
     db_path = get_db_path(repo_path)
     sha = resolve_sha(repo_path, ref)
+    if discard_if_outdated(db_path):
+        logger.info("DB uses an older index format — rebuilding (format %d)", INDEX_FORMAT_VERSION)
     current = get_indexed_sha(db_path)
     if current == sha:
         logger.info("DB already at %s — skipping re-index", sha[:8])

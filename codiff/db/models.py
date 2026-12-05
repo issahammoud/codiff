@@ -117,3 +117,16 @@ class CommitMeta(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
     commit_sha: Mapped[str] = mapped_column(String(40), nullable=False)
     indexed_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(UTC))
+
+
+class IndexMeta(Base):
+    """Key/value facts about how the database was built (e.g. index format).
+
+    Kept as its own table so it can be read from a database written by any
+    codiff version: ``create_all`` never alters existing tables.
+    """
+
+    __tablename__ = "index_meta"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, nullable=False)

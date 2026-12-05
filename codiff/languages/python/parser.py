@@ -32,8 +32,13 @@ class PythonParser(LanguageParser):
     # ------------------------------------------------------------------
 
     def file_to_module_id(self, rel_path: str) -> str:
-        """'pkg/sub/mod.py' → 'pkg.sub.mod'"""
-        return rel_path.replace("/", ".").replace(".py", "")
+        """'pkg/sub/mod.py' → 'pkg.sub.mod'
+
+        Only the trailing extension is stripped: a plain ``replace(".py", "")``
+        would also eat ``.py`` inside the path (``languages/python/x.py`` →
+        ``languagesthon.x``) or names (``_id`` of method ``pytest_x``).
+        """
+        return rel_path.removesuffix(".py").replace("/", ".")
 
     def _is_package_init(self, filename: str) -> bool:
         return filename == "__init__.py"
@@ -232,10 +237,8 @@ class PythonParser(LanguageParser):
 
         decorators, class_name, nested = self._get_function_context(func_node)
 
-        _id = relative_path + "/" + class_name + "." if class_name else relative_path + "/"
-        _id = _id + nested + "." if nested else _id
-        _id = _id + func_name
-        _id = _id.replace("/", ".").replace(".py", "")
+        module_id = self.file_to_module_id(relative_path)
+        _id = ".".join(p for p in (module_id, class_name, nested, func_name) if p)
 
         var_types, var_sources = self.extract_variable_assignments(body_node)
         param_names = {p.name for p in parameters if p.name}
@@ -799,7 +802,7 @@ class PythonParser(LanguageParser):
         if docstring_node:
             docstring = docstring_node.text.decode("utf-8")
 
-        _id = (relative_path + "/" + class_name).replace("/", ".").replace(".py", "")
+        _id = f"{self.file_to_module_id(relative_path)}.{class_name}"
 
         return ClassChunk(
             id=_id,
@@ -887,7 +890,7 @@ class PythonParser(LanguageParser):
                 break
 
         relative_module_name = relative_module_text[dot_count:]
-        current_module = current_file_path.replace("/", ".").replace(".py", "")
+        current_module = self.file_to_module_id(current_file_path)
         current_parts = current_module.split(".")
 
         if dot_count > len(current_parts):
