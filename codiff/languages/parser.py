@@ -79,39 +79,52 @@ class LanguageParser(ABC):
 
         Calls *self.file_to_module_id()* for each file — fully generic,
         no language-specific logic here.
+
+        Several modules can claim the same sub-path (e.g. ``pkg`` is a
+        sub-path of both ``pkg.__init__`` and ``pkg.sub.__init__``). The
+        winner must not depend on the order the filesystem lists entries —
+        that order differs between the working tree and an extracted git
+        archive, and between filesystems — otherwise base and head snapshots
+        get resolved against different module maps and the diff changes from
+        run to run. Collisions are therefore ranked explicitly:
+
+        1. package initialisers (``__init__.py``, ``index.ts``) beat plain
+           modules, as before;
+        2. then the closest match wins (fewest module segments left over
+           beyond the sub-path);
+        3. then the lexicographically smallest module name.
         """
         from codiff.utils.files import is_venv_dir
         from codiff.utils.git import is_dir_ignored
 
-        modules_dict: dict[str, str] = {}
-        init_modules: dict[str, str] = {}
+        # sub-path → (rank, module_name); lowest rank wins.
+        best: dict[str, tuple[tuple[int, int, str], str]] = {}
         repo_str = str(repo_path)
 
         for root, dirs, files in os.walk(repo_path):
-            dirs[:] = [
+            dirs[:] = sorted(
                 d
                 for d in dirs
                 if d not in self.exclude_dirs
                 and not is_venv_dir(root, d)
                 and not is_dir_ignored(gitignore, repo_str, root, d)
-            ]
-            for file in files:
+            )
+            for file in sorted(files):
                 if not file.endswith(self.extension):
                     continue
                 rel = str((Path(root) / file).relative_to(repo_path))
                 module_name = self.file_to_module_id(rel)
-                is_init = self._is_package_init(file)
+                init_rank = 0 if self._is_package_init(file) else 1
                 parts = module_name.split(".")
                 for i in range(len(parts)):
                     for j in range(i + 1, len(parts) + 1):
                         sub = ".".join(parts[i:j])
-                        if is_init:
-                            init_modules[sub] = module_name
-                        elif sub not in init_modules:
-                            modules_dict[sub] = module_name
+                        rank = (init_rank, len(parts) - (j - i), module_name)
+                        current = best.get(sub)
+                        if current is None or rank < current[0]:
+                            best[sub] = (rank, module_name)
 
-        modules_dict.update(init_modules)
-        return modules_dict
+        return {sub: module_name for sub, (_, module_name) in best.items()}
 
     @property
     def resolver_class(self):

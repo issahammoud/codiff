@@ -26,7 +26,11 @@ class GraphSnapshot:
 
     nodes: dict[str, NodeInfo] = field(default_factory=dict)
     edges: set[tuple[str, str]] = field(default_factory=set)
-    # class_id → list of superclass names (populated from ClassChunk.superclasses)
+    # class_id → list of superclass names (populated from ClassChunk.superclasses).
+    # Every class is present, including those without superclasses (empty list):
+    # incremental snapshots rebuild the resolver's class index from these keys,
+    # so dropping parentless classes would make incremental call resolution
+    # diverge from a full parse.
     class_parents: dict[str, list[str]] = field(default_factory=dict)
 
 

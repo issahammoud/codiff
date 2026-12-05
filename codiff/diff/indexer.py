@@ -90,14 +90,14 @@ def _full_index(repo_path: str, db_path: str, ref: str, sha: str, max_workers: i
 def _incremental_update_db(
     repo_path: str, db_path: str, db_sha: str, new_sha: str, max_workers: int = 4
 ) -> None:
-    """Update the DB from db_sha to HEAD incrementally.
+    """Update the DB from db_sha to new_sha incrementally.
 
-    Re-parses files changed between db_sha and HEAD. If function IDs were deleted
+    Re-parses files changed between db_sha and new_sha. If function IDs were deleted
     or renamed, also re-parses files whose call references became stale.
     """
-    from codiff.diff.snapshot import _ClassStub, _NodeStub, _parse_and_expand_stale
+    from codiff.diff.snapshot import _parse_and_expand_stale
 
-    changed_files = changed_files_between(repo_path, db_sha, "HEAD")
+    changed_files = changed_files_between(repo_path, db_sha, new_sha)
     if not changed_files:
         update_sha(db_path, new_sha)
         return
@@ -110,24 +110,13 @@ def _incremental_update_db(
     )
 
     db_snapshot = load_snapshot(db_path)
-    node_stubs = [_NodeStub(n) for n in db_snapshot.nodes.values()]
-    class_stubs = [_ClassStub(cid, supers) for cid, supers in db_snapshot.class_parents.items()]
-    old_ids_in_changed: set[str] = {
-        nid for nid, node in db_snapshot.nodes.items() if node.file_path in changed_files
-    }
 
-    tar_archive = git_archive(repo_path, "HEAD")
+    tar_archive = git_archive(repo_path, new_sha)
     with tempfile.TemporaryDirectory(prefix="codiff_inc_") as tmpdir:
         with tarfile.open(fileobj=tar_archive) as tf:
             tf.extractall(tmpdir, filter="data")
         fresh, files_to_update = _parse_and_expand_stale(
-            tmpdir,
-            set(changed_files),
-            old_ids_in_changed,
-            db_snapshot,
-            node_stubs,
-            class_stubs,
-            max_workers,
+            tmpdir, set(changed_files), db_snapshot, max_workers
         )
 
     old_func_ids: set[str] = {

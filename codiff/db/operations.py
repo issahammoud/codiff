@@ -94,8 +94,7 @@ def load_snapshot(db_path: str) -> GraphSnapshot:
                 code=func.code or "",
             )
         for cls in db.query(Class).options(load_only(Class.class_id, Class.superclasses)).all():
-            if cls.superclasses:
-                snapshot.class_parents[cls.class_id] = list(cls.superclasses)
+            snapshot.class_parents[cls.class_id] = list(cls.superclasses or [])
 
     all_ids = set(snapshot.nodes)
     for node in snapshot.nodes.values():
