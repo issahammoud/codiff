@@ -94,13 +94,33 @@ class LanguageParser(ABC):
            beyond the sub-path);
         3. then the lexicographically smallest module name.
         """
+        # sub-path → (rank, module_name); lowest rank wins.
+        best: dict[str, tuple[tuple[int, int, str], str]] = {}
+
+        for rel, file in self._iter_source_files(repo_path, gitignore):
+            module_name = self.file_to_module_id(rel)
+            init_rank = 0 if self._is_package_init(file) else 1
+            parts = module_name.split(".")
+            for i in range(len(parts)):
+                for j in range(i + 1, len(parts) + 1):
+                    sub = ".".join(parts[i:j])
+                    rank = (init_rank, len(parts) - (j - i), module_name)
+                    current = best.get(sub)
+                    if current is None or rank < current[0]:
+                        best[sub] = (rank, module_name)
+
+        return {sub: module_name for sub, (_, module_name) in best.items()}
+
+    def _iter_source_files(self, repo_path: Path, gitignore=None):
+        """Yield (rel_path, filename) for this language's files, in sorted order.
+
+        Applies the same directory exclusions everywhere (module dict,
+        re-export scan) so they always agree on which files exist.
+        """
         from codiff.utils.files import is_venv_dir
         from codiff.utils.git import is_dir_ignored
 
-        # sub-path → (rank, module_name); lowest rank wins.
-        best: dict[str, tuple[tuple[int, int, str], str]] = {}
         repo_str = str(repo_path)
-
         for root, dirs, files in os.walk(repo_path):
             dirs[:] = sorted(
                 d
@@ -110,21 +130,8 @@ class LanguageParser(ABC):
                 and not is_dir_ignored(gitignore, repo_str, root, d)
             )
             for file in sorted(files):
-                if not file.endswith(self.extension):
-                    continue
-                rel = str((Path(root) / file).relative_to(repo_path))
-                module_name = self.file_to_module_id(rel)
-                init_rank = 0 if self._is_package_init(file) else 1
-                parts = module_name.split(".")
-                for i in range(len(parts)):
-                    for j in range(i + 1, len(parts) + 1):
-                        sub = ".".join(parts[i:j])
-                        rank = (init_rank, len(parts) - (j - i), module_name)
-                        current = best.get(sub)
-                        if current is None or rank < current[0]:
-                            best[sub] = (rank, module_name)
-
-        return {sub: module_name for sub, (_, module_name) in best.items()}
+                if file.endswith(self.extension):
+                    yield str((Path(root) / file).relative_to(repo_path)), file
 
     @property
     def resolver_class(self):
@@ -138,14 +145,29 @@ class LanguageParser(ABC):
 
         return PythonCallResolver
 
-    def build_package_exports(self, repo_path: Path, gitignore=None) -> dict[str, str]:
-        """Return a map of re-exported names to their real locations.
+    def build_reexports(
+        self, repo_path: Path, gitignore=None, modules_dict: "dict[str, str] | None" = None
+    ) -> tuple[dict[str, str], dict[str, list[str]]]:
+        """Return (package_exports, star_exports) for this language's packages.
 
-        Default implementation returns {} (no re-export mechanism).
-        Override in language parsers that have package re-export conventions
-        (e.g. Python's __init__.py, TypeScript's index.ts barrel files).
+        package_exports maps a name reachable through a package to where it
+        really lives, e.g. ``pkg.helper`` → ``pkg.util.helper``. Keys use the
+        package path as an importer sees it (``pkg`` for Python, the barrel
+        module id such as ``src.components.index`` for TypeScript); values
+        are module-qualified ids and may themselves be re-exports, which the
+        resolver follows.
+
+        star_exports maps a package to the modules it re-exports wholesale
+        (``from .x import *`` / ``export * from './x'``).
+
+        Only package initialisers are scanned, never every file, so the result
+        is cheap and identical for full and incremental parses. Default: none.
         """
-        return {}
+        return {}, {}
+
+    def build_package_exports(self, repo_path: Path, gitignore=None) -> dict[str, str]:
+        """Named re-exports only; see build_reexports."""
+        return self.build_reexports(repo_path, gitignore)[0]
 
     def _is_package_init(self, filename: str) -> bool:
         """True when *filename* is a package initialiser (e.g. __init__.py).

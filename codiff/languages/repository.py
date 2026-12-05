@@ -86,11 +86,10 @@ def parse_repository(
 ) -> ParsedRepository:
     """Walk *repo_path*, parse every source file, resolve internal calls.
 
-    Each registered parser handles its own file extension. Call resolution
-    runs per-language so that imports from different languages do not bleed
-    into each other's resolution context. modules_dict and package_exports
-    are merged across languages (they are keyed by module path, which is
-    unique per file).
+    Each registered parser handles its own file extension. Each call is
+    resolved with the imports of the file it appears in, never with another
+    file's. modules_dict and the re-export maps are merged across languages
+    (they are keyed by module path, which is unique per file).
 
     If *files_to_parse* is given, only those relative paths are parsed for
     content (the module/export dicts are still built from the full walk).
@@ -106,10 +105,16 @@ def parse_repository(
     # Merging is safe because each parser only registers its own file extensions.
     t0 = time.perf_counter()
     modules_dict: dict[str, str] = {}
-    package_exports: dict[str, str] = {}
     for parser in _PARSERS:
         modules_dict.update(parser.build_modules_dict(repo, gitignore))
-        package_exports.update(parser.build_package_exports(repo, gitignore))
+    # Re-exports are resolved against the complete module map, so build them
+    # only once every language has contributed to it.
+    package_exports: dict[str, str] = {}
+    star_exports: dict[str, list[str]] = {}
+    for parser in _PARSERS:
+        named, stars = parser.build_reexports(repo, gitignore, modules_dict)
+        package_exports.update(named)
+        star_exports.update(stars)
     logger.debug(
         "[timing] build module dict: %.2fs  (%d entries)",
         time.perf_counter() - t0,
@@ -126,13 +131,12 @@ def parse_repository(
     # .ts and .tsx share the same TypeScriptCallResolver so they must be grouped
     # together — otherwise a .tsx component that instantiates a .ts class won't
     # find the class in the resolver's all_class_names and loses the edge.
-    # Imports are still kept per-language (not per-extension) to prevent Python
-    # alias names from bleeding into the TypeScript resolution context.
+    # Imports are kept per file: a call only sees its own file's imports.
     resolver_cls_map: dict[type, type] = {p.resolver_class: p.resolver_class for p in _PARSERS}
     ext_to_resolver: dict[str, type] = {p.extension: p.resolver_class for p in _PARSERS}
     resolver_funcs: dict[type, list[FunctionChunk]] = {rc: [] for rc in resolver_cls_map}
     resolver_classes: dict[type, list[ClassChunk]] = {rc: [] for rc in resolver_cls_map}
-    resolver_imports: dict[type, dict[str, str]] = {rc: {} for rc in resolver_cls_map}
+    resolver_imports: dict[type, dict[str, dict[str, str]]] = {rc: {} for rc in resolver_cls_map}
 
     # Map each resolver class to its set of file extensions (for index filtering).
     resolver_cls_to_exts: dict[type, set[str]] = {}
@@ -194,7 +198,7 @@ def parse_repository(
             module_docstrings[rel] = mod_doc
         resolver_funcs[resolver_cls].extend(funcs)
         resolver_classes[resolver_cls].extend(classes)
-        resolver_imports[resolver_cls].update(imports)
+        resolver_imports[resolver_cls][rel] = imports
         for cls in classes:
             if cls.docstring:
                 class_docstrings[cls.name] = cls.docstring
@@ -227,11 +231,25 @@ def parse_repository(
             # cross-language contamination is harmless in practice.
             index_cls = list(extra_index_classes or [])
             resolver = resolver_cls(
-                index_funcs + funcs, index_cls + classes, imports, modules_dict, package_exports
+                index_funcs + funcs,
+                index_cls + classes,
+                {},
+                modules_dict,
+                package_exports,
+                imports_by_file=imports,
+                star_exports=star_exports,
             )
             resolved = resolver.resolve_all_calls(max_workers=max_workers, resolve_subset=funcs)
         else:
-            resolver = resolver_cls(funcs, classes, imports, modules_dict, package_exports)
+            resolver = resolver_cls(
+                funcs,
+                classes,
+                {},
+                modules_dict,
+                package_exports,
+                imports_by_file=imports,
+                star_exports=star_exports,
+            )
             resolved = resolver.resolve_all_calls(max_workers=max_workers)
 
         logger.debug(

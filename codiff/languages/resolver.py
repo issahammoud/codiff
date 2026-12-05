@@ -25,6 +25,11 @@ from codiff.utils.processes import mp_context
 # sequential path it is set directly by resolve_all_calls.
 _mp_resolver_instance: "BaseCallResolver | None" = None
 
+# Upper bound on re-export hops followed for one call (A re-exports from B,
+# which re-exports from C, ...). Cycles are detected separately; this only
+# bounds pathological chains.
+_MAX_REEXPORT_HOPS = 16
+
 
 def _init_resolver_worker(resolver: "BaseCallResolver") -> None:
     """Pool initializer: stash the resolver in the worker's module global.
@@ -70,12 +75,27 @@ class BaseCallResolver(ABC):
         imports: Dict[str, str],
         modules_dict: Dict[str, str],
         package_exports: Dict[str, str] | None = None,
+        *,
+        imports_by_file: Dict[str, Dict[str, str]] | None = None,
+        star_exports: Dict[str, List[str]] | None = None,
     ):
+        """
+        *imports_by_file* maps each file to its own imports ({alias: target});
+        a call is resolved with the imports of the file it appears in, so one
+        file's ``from x import name`` never affects another file. *imports*
+        is the legacy form: one dict applied to every file, used only when
+        *imports_by_file* is None (single-file callers and tests).
+
+        *package_exports* and *star_exports* describe re-exports, as built by
+        LanguageParser.build_reexports.
+        """
         self.functions = functions
         self.classes = classes
         self.imports = imports
+        self.imports_by_file = imports_by_file
         self.modules_dict = modules_dict
         self.package_exports = package_exports or {}
+        self.star_exports = star_exports or {}
 
         self.all_function_names = {func.name for func in functions}
         self.all_class_names = {cls.name for cls in classes}
@@ -83,6 +103,7 @@ class BaseCallResolver(ABC):
 
         self.class_id_map = {cls.name: cls.id for cls in classes}
         self.all_function_ids = {func.id for func in functions}
+        self.all_class_ids = {cls.id for cls in classes}
 
         self.method_name_to_ids: Dict[str, List[str]] = {}
         for func in functions:
@@ -396,8 +417,9 @@ class BaseCallResolver(ABC):
                 if resolved:
                     return [resolved]
 
-        if first_part in self.imports:
-            resolved = self._resolve_imported_call(parts, first_part)
+        imports = self._imports_for(function.file_path)
+        if first_part in imports:
+            resolved = self._resolve_imported_call(parts, imports[first_part])
             if resolved:
                 return self._expand_class_hierarchy(resolved)
             return []
@@ -408,7 +430,7 @@ class BaseCallResolver(ABC):
                 return self._expand_class_hierarchy(resolved)
             return []
 
-        if len(parts) >= 2 and first_part not in self.imports:
+        if len(parts) >= 2:
             fallback = self._resolve_by_method_name_fallback(parts)
             if fallback:
                 return fallback
@@ -462,8 +484,9 @@ class BaseCallResolver(ABC):
     def _resolve_superclass(self, superclass_name: str, child_class) -> str | None:
         if superclass_name in self.class_id_map:
             return self.class_id_map[superclass_name]
-        if superclass_name in self.imports:
-            return self.imports[superclass_name]
+        imports = self._imports_for(getattr(child_class, "file_path", None))
+        if superclass_name in imports:
+            return imports[superclass_name]
         child_module = ".".join(child_class.id.split(".")[:-1])
         potential_path = f"{child_module}.{superclass_name}"
         if potential_path in self.class_id_map.values():
@@ -496,26 +519,78 @@ class BaseCallResolver(ABC):
             return []
         return [resolved]
 
-    def _resolve_imported_call(self, parts: List[str], import_alias: str) -> str | None:
-        full_import_path = self.imports[import_alias]
+    def _imports_for(self, file_path: str | None) -> Dict[str, str]:
+        """Imports visible in *file_path* (see __init__ for the legacy form)."""
+        if self.imports_by_file is None:
+            return self.imports
+        if file_path is None:
+            return {}
+        return self.imports_by_file.get(file_path) or {}
+
+    def _resolve_imported_call(self, parts: List[str], full_import_path: str) -> str | None:
         if len(parts) == 1:
             resolved = full_import_path
         else:
             resolved = f"{full_import_path}.{'.'.join(parts[1:])}"
         return self._resolve_through_package_exports(resolved)
 
+    @staticmethod
+    def _strip_package_init(path: str) -> str:
+        """'pkg.__init__.f' → 'pkg.f': how a Python package's names are addressed."""
+        path = path.replace(".__init__.", ".")
+        return path[: -len(".__init__")] if path.endswith(".__init__") else path
+
     def _resolve_through_package_exports(self, path: str) -> str | None:
-        normalized = path.replace(".__init__.", ".").replace(".__init__", "")
-        if normalized in self.package_exports:
-            return self.package_exports[normalized]
-        parts = normalized.split(".")
-        for i in range(len(parts) - 1, 0, -1):
-            potential_export = ".".join(parts[: i + 1])
-            if potential_export in self.package_exports:
-                real_base = self.package_exports[potential_export]
-                remaining = parts[i + 1 :]
-                return f"{real_base}.{'.'.join(remaining)}" if remaining else real_base
+        """Follow re-exports from *path* to where the name is really defined.
+
+        Each hop rewrites the longest re-exported prefix of the path; chains
+        (A re-exports from B, which re-exports from C) are followed until
+        nothing applies, a cycle appears, or _MAX_REEXPORT_HOPS is reached.
+        A path that is not re-exported is returned unchanged.
+        """
+        seen = {path}
+        for _ in range(_MAX_REEXPORT_HOPS):
+            nxt = self._follow_reexport(path)
+            if nxt is None or nxt in seen:
+                break
+            seen.add(nxt)
+            path = nxt
         return path
+
+    def _follow_reexport(self, path: str) -> str | None:
+        """One re-export hop for *path*, or None if nothing applies."""
+        if path in self.all_function_ids:
+            return None  # already a real definition (e.g. a function in __init__.py)
+        parts = self._strip_package_init(path).split(".")
+        for i in range(len(parts), 0, -1):
+            head, rest = ".".join(parts[:i]), parts[i:]
+            target = self.package_exports.get(head)
+            # A package importing its own submodule (`from . import util`)
+            # maps pkg.util to itself; that is no hop, keep looking.
+            if target is not None and self._strip_package_init(target) != head:
+                return ".".join([target, *rest])
+            if rest and head in self.star_exports:
+                for source in self.star_exports[head]:
+                    if self._module_defines(source, rest[0]):
+                        return ".".join([source, *rest])
+        return None
+
+    def _module_defines(self, module: str, name: str, _seen: set | None = None) -> bool:
+        """True if *name* is defined in, or re-exported by, *module*."""
+        candidate = f"{module}.{name}"
+        if candidate in self.all_function_ids or candidate in self.all_class_ids:
+            return True
+        package = self._strip_package_init(module)
+        if f"{package}.{name}" in self.package_exports:
+            return True
+        seen = _seen if _seen is not None else set()
+        if package in seen:
+            return False  # star-export cycle
+        seen.add(package)
+        return any(
+            self._module_defines(source, name, seen)
+            for source in self.star_exports.get(package, [])
+        )
 
     def _resolve_internal_call(self, parts: List[str], function) -> str | None:
         file_path_key = self._file_path_to_module_key(function.file_path)
