@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.2.0] - 2026-12-07
+
+### Added
+
+- `codiff map` maps a whole codebase for onboarding and code understanding:
+  - its components, clustered deterministically from resolved calls, imports and git co-change;
+  - how the components depend on each other, the functions each is used through, probable entry points, layers and blind spots;
+  - `--component C3` and `--function NAME` drill in; `--path` and `--ref` restrict the map to folders or a commit; `--format json` gives machine-readable output.
+
+  The map is presented as evidence, not ground truth: call coverage is reported, and "no known callers" is never presented as "unused".
+- `codiff map --impact NAME` lists what depends on a function before it changes: transitive callers, callers through interfaces it implements, name mentions outside resolved calls, and the tests that mention it.
+- Evidence of indirect use, so callbacks and framework wiring are not reported as entry points or dead code:
+  - names referenced outside a call;
+  - decorators in use;
+  - interface and protocol implementations;
+  - calls through typed attributes and parameters.
+- Maps are cached per user in `~/.cache/codiff/map` (`$XDG_CACHE_HOME`), so drill-downs on unchanged code are instant. Every output carries a map id; `--no-cache` forces a rebuild.
+- The `codiff-understand` skill writes a shareable `CODEBASE_GUIDE.md` (components, main flows, reading path) and answers follow-up questions from the map and the code. `codiff init` installs it where each agent looks for skills:
+  - `.claude/skills/` for Claude;
+  - `.agents/skills/` for Codex and Gemini;
+  - `~/.vibe/skills/` for Vibe.
+
+  Re-running `codiff init` updates unedited copies and keeps local edits.
+
+### Changed
+
+- The MCP server now provides `codiff_overview`, `codiff_component`, `codiff_function` and `codiff_impact`, and sends instructions to the agent. The tools are async and run in a worker thread; errors come back as text.
+- `codiff_diff` is no longer an MCP tool. Structural diagrams for pull requests come from the GitHub Action (`codiff init --agent github-actions`); `codiff diff` is unchanged.
+- `codiff init` replaces the codiff instructions block in `CLAUDE.md` / `AGENTS.md` / `GEMINI.md` when its end marker is present, instead of leaving an old block in place.
+- `.codiff.db` index format 3, rebuilt automatically on first run.
+
+### Fixed
+
+- `self.attr.method()` resolved to the attribute instead of the method.
+- `self.m()` could resolve to a same-named class in another file; the caller's own class is now checked first.
+- Imports were linked across languages (a Python file "importing" a TypeScript file of the same name).
+
 ## [0.1.4] - 2026-12-05
 
 ### Fixed
