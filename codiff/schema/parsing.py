@@ -55,6 +55,12 @@ class FunctionChunk:
     calls: Optional[List[str]] = None
     var_types: Optional[Dict[str, List[str]]] = None
     var_sources: Optional[Dict[str, str]] = None
+    # Raw call text the resolver could not follow (filled by resolution).
+    unresolved_calls: Optional[List[str]] = None
+    # Resolved targets matched on the method name alone (receiver type unknown).
+    guessed_calls: Optional[List[str]] = None
+    # Functions this decorator decorates (edges added by decorator resolution).
+    decorates: Optional[List[str]] = None
 
     def to_dict(self):
         return {

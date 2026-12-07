@@ -56,6 +56,53 @@ codiff diff --base main --format mermaid > mermaid.md
 
 Open `mermaid.md` in any Markdown previewer (VS Code, GitHub, etc.) to visualise the diagram.
 
+## Understand a codebase: `codiff map`
+
+`codiff map` builds a map of a whole codebase for onboarding and code
+understanding: the components the code actually falls into, how they depend on
+each other, the functions each one is used through, probable entry points, and
+where the folder layout disagrees with the coupling. It is meant for code too
+large to read — including projects generated quickly with coding agents.
+
+```bash
+codiff map -o map.md                      # overview of the whole repo (tests excluded)
+codiff map --component C3                 # drill into one component (or a part: C3.2)
+codiff map --function get_session         # one function: where, callers, calls
+codiff map --path src --ref v1.2          # one folder, at a given commit
+codiff map --format json                  # everything, machine-readable
+```
+
+Components come from three framework-agnostic signals combined — resolved
+calls, imports, and files changed together in git history — clustered
+deterministically (the same code always gives the same map).
+
+The map is **evidence, not ground truth**: static analysis misses dynamic
+calls, callbacks and framework wiring. Every component reports its call
+coverage, "no known callers" is never presented as "unused", and calls matched
+on a method name alone are counted but not drawn. Functions with indirect
+evidence of use — their name referenced outside a call, an interface method
+they implement being called, use as a decorator — are not listed as entry
+points or dead code. Calls through a typed attribute (`self._repo.find()` with
+`repo: Repo` in the constructor) are followed, and calls on an interface lead
+to its implementations.
+
+The map is cached per repository (in `~/.cache/codiff/map`), so drill-downs on
+unchanged code are instant and keep the same component ids. Every output
+carries a *map id*; a different id means the code changed in between.
+`--no-cache` forces a rebuild.
+
+### Skill for coding agents
+
+The **codiff-understand** skill turns the map into an explanation: it names the
+components, traces the main flows, and writes a shareable `CODEBASE_GUIDE.md`
+with a reading path; then answers questions by drilling into the map and the
+code.
+
+`codiff init --agent <claude|codex|gemini|vibe>` installs it where each agent
+looks for skills (see below). It lives in [`codiff/skills/`](codiff/skills/)
+and follows the common `SKILL.md` format, so any agent that reads skill files
+can use it.
+
 ## GitHub Action
 
 codiff is available as a GitHub Action that posts a structural diff comment on every pull request — no AI coding agent required. The comment is created when the PR opens and updated on every subsequent push.
@@ -86,7 +133,7 @@ jobs:
 
 Commit and push the file to activate the action.
 
-> **Note:** Use either the GitHub Action or an AI coding agent integration, not both. If both are active, codiff detects the redundancy automatically and the action stays silent when the agent has already embedded a diagram in the PR description.
+> **Note:** The GitHub Action is the way to get the structural diagram on pull requests. The agent integration below is complementary: it helps the agent understand the code and see what a change affects before making it, and does not post diagrams.
 
 ## Agent integration (MCP)
 
@@ -99,14 +146,28 @@ codiff init --agent gemini      # Gemini CLI
 codiff init --agent vibe        # Mistral Vibe
 ```
 
-This writes the MCP server config and a project instructions file that tells the agent to call `codiff_diff` when creating pull requests. The agent then automatically embeds a structural diagram in every PR description.
+This registers the codiff MCP server, adds a short instructions block to the
+agent's project file, and installs the skill. Re-running it updates the
+instructions and any skill you have not edited; your edits are kept.
 
-| Agent | MCP config | Instructions file |
+| Agent | MCP config | Instructions file | Skills |
+|---|---|---|---|
+| `claude` | `.mcp.json` | `CLAUDE.md` | `.claude/skills/` |
+| `codex` | `.codex/config.toml` | `AGENTS.md` | `.agents/skills/` |
+| `gemini` | `~/.gemini/settings.json` | `GEMINI.md` | `.agents/skills/` |
+| `vibe` | `~/.vibe/config.toml` | — (sent by the MCP server) | `~/.vibe/skills/` |
+
+The MCP server gives the agent codiff while it works with you, not only at
+the end:
+
+| Tool | When the agent uses it | CLI twin |
 |---|---|---|
-| `claude` | `.mcp.json` | `CLAUDE.md` |
-| `codex` | `.codex/config.toml` | `AGENTS.md` |
-| `gemini` | `~/.gemini/settings.json` | `GEMINI.md` |
-| `vibe` | `~/.vibe/config.toml` | — |
+| `codiff_overview`, `codiff_component`, `codiff_function` | understanding code: components, interfaces, callers, calls | `codiff map` |
+| `codiff_impact` | before changing or removing a function: callers (transitively), interface users, name mentions outside resolved calls, tests to run | `codiff map --impact NAME` |
+
+Every tool has a CLI twin, so agents without MCP (or people) get the same
+output. Maps are cached per repository, so after the first call each tool
+answers in well under a second on unchanged code.
 
 
 Here's the output of `codiff diff --base b8dde67 --head d25c385 --format mermaid` run on codiff's own codebase:
@@ -218,6 +279,17 @@ codiff diff --include-tests          # include test functions (hidden by default
 codiff diff --include-deleted        # include deleted functions (hidden by default)
 codiff diff --workers 8              # set parallel worker count (default: cpu_count // 2)
 codiff diff --debug                  # print timing breakdown for each processing step
+
+# Map
+codiff map                           # overview of the repo (markdown on stdout)
+codiff map -o map.md                 # write to a file
+codiff map --component C3            # one component (or part, e.g. C3.2)
+codiff map --function NAME           # one function: id, Class.method or name
+codiff map --path DIR --ref REF      # restrict to a folder / map a commit
+codiff map --include-tests           # include test files (excluded by default)
+codiff map --format json             # machine-readable
+codiff map --impact NAME             # what depends on a function (before changing it)
+codiff map --no-cache                # rebuild even if a cached map matches the code
 
 # Configure a coding agent
 codiff init --agent <agent>

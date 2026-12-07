@@ -87,7 +87,10 @@ class TestIndexFormat:
         ensure_indexed(str(repo), "HEAD", max_workers=1)  # same SHA, same format: no-op
         assert STALE_ID in _ids(db)
 
-    @pytest.mark.parametrize("stored", [None, "1", str(INDEX_FORMAT_VERSION + 1), "garbage"])
+    @pytest.mark.parametrize(
+        "stored",
+        [None, "1", str(INDEX_FORMAT_VERSION - 1), str(INDEX_FORMAT_VERSION + 1), "garbage"],
+    )
     def test_other_format_is_rebuilt(self, repo, stored):
         db = get_db_path(str(repo))
         ensure_indexed(str(repo), "HEAD", max_workers=1)

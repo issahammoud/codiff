@@ -873,7 +873,7 @@ class PythonParser(LanguageParser):
                 return {k: all_modules[v]}
             module = ".".join(v.split(".")[:-1])
             name = v.split(".")[-1]
-            if module in all_modules:
+            if module and module in all_modules:
                 v = f"{all_modules[module]}.{name}"
                 return {k: v}
 

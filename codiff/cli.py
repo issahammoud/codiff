@@ -37,8 +37,59 @@ def main():
             max_workers=args.workers,
         )
 
+    elif args.command == "map":
+        _run_map(args)
+
     elif args.command == "init":
         _run_init(repo_path=args.repo, agent=args.agent)
+
+
+def _run_map(args) -> None:
+    import json
+
+    from codiff.map.builder import build_map
+    from codiff.map.render import (
+        render_component,
+        render_function,
+        render_overview,
+    )
+
+    ref = args.ref
+    desc, idx, _ = build_map(
+        args.repo,
+        ref=ref,
+        include_tests=args.include_tests,
+        paths=args.path,
+        max_workers=args.workers,
+        use_cache=not args.no_cache,
+    )
+    if args.format == "json":
+        text = json.dumps(desc, indent=1)
+    elif args.impact:
+        from codiff.map.impact import render_impact, source_files
+        from codiff.map.render import find_functions
+
+        matches = find_functions(idx, args.impact)
+        if len(matches) == 1:
+            root = os.path.abspath(args.repo)
+            files = source_files(root) if not args.ref else None
+            text = render_impact(
+                desc, idx, matches[0], args.depth, root if not args.ref else None, files
+            )
+        else:
+            text = render_function(desc, idx, args.impact)
+    elif args.function:
+        text = render_function(desc, idx, args.function)
+    elif args.component:
+        text = render_component(desc, idx, args.component)
+    else:
+        text = render_overview(desc)
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as fh:
+            fh.write(text + "\n")
+        print(f"Wrote {args.output}", file=sys.stderr)
+    else:
+        print(text)
 
 
 # ---------------------------------------------------------------------------
@@ -80,7 +131,17 @@ def _write_instructions(path: Path, label: str, block: str) -> None:
     if path.exists():
         existing = path.read_text()
         if _INSTRUCTIONS_MARKER in existing:
-            print(f"  ~ {label:<30} codiff instructions already present, skipped")
+            start = existing.index(_INSTRUCTIONS_MARKER)
+            end_marker = "<!-- /codiff -->"
+            end = existing.find(end_marker, start)
+            current = existing[start : end + len(end_marker)] if end != -1 else None
+            if current == block:
+                print(f"  ~ {label:<30} codiff instructions up to date, skipped")
+            elif current is None:
+                print(f"  ~ {label:<30} codiff instructions present (no end marker), kept")
+            else:
+                path.write_text(existing.replace(current, block))
+                print(f"  + {label:<30} updated codiff instructions")
         else:
             path.write_text(existing.rstrip("\n") + "\n\n" + block + "\n")
             print(f"  + {label:<30} appended codiff instructions")
@@ -95,13 +156,52 @@ def _write_instructions(path: Path, label: str, block: str) -> None:
 # ---------------------------------------------------------------------------
 
 
+_SKILL_STAMP = ".codiff-installed"  # hash of the SKILL.md codiff last wrote
+
+
+def _install_skills(dest: Path, label: str) -> None:
+    """Copy codiff's bundled skills into *dest*/<skill>/SKILL.md.
+
+    A copy codiff installed and nobody edited since is updated to the current
+    version; a copy with local edits is kept (and reported).
+    """
+    import hashlib
+
+    def digest(text: str) -> str:
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    src_root = Path(__file__).parent / "skills"
+    for skill in sorted(p for p in src_root.iterdir() if (p / "SKILL.md").is_file()):
+        target = dest / skill.name / "SKILL.md"
+        stamp = dest / skill.name / _SKILL_STAMP
+        shown = f"{label}/{skill.name}"
+        content = (skill / "SKILL.md").read_text(encoding="utf-8")
+        if target.exists():
+            existing = target.read_text(encoding="utf-8")
+            if existing == content:
+                print(f"  ~ {shown:<30} skill already up to date, skipped")
+                continue
+            installed = stamp.read_text().strip() if stamp.exists() else None
+            if installed != digest(existing):
+                print(f"  ~ {shown:<30} skill exists with local changes, kept")
+                continue
+            action = "updated skill"
+        else:
+            action = "installed skill"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        stamp.write_text(digest(content) + "\n")
+        print(f"  + {shown:<30} {action}")
+
+
 def _init_claude(repo_path: str) -> None:
-    """Claude Code: .mcp.json + CLAUDE.md"""
+    """Claude Code: .mcp.json + CLAUDE.md + skills in .claude/skills"""
     repo = Path(repo_path)
     _write_mcp_config(
         repo / ".mcp.json", ".mcp.json", "mcpServers", "codiff", {"command": "codiff-mcp"}
     )
     _write_instructions(repo / "CLAUDE.md", "CLAUDE.md", _INSTRUCTIONS_BLOCK)
+    _install_skills(repo / ".claude" / "skills", ".claude/skills")
     print("\n  Restart Claude Code to load the new MCP server.\n")
 
 
@@ -138,7 +238,8 @@ def _init_codex(repo_path: str) -> None:
         print(f"  + {label:<30} registered codiff-mcp server")
 
     _write_instructions(repo / "AGENTS.md", "AGENTS.md", _INSTRUCTIONS_BLOCK)
-    print()
+    _install_skills(repo / ".agents" / "skills", ".agents/skills")
+    print("\n  Restart Codex to load the new MCP server and skills.\n")
 
 
 def _init_gemini(repo_path: str) -> None:
@@ -152,16 +253,19 @@ def _init_gemini(repo_path: str) -> None:
         {"command": "codiff-mcp"},
     )
     _write_instructions(repo / "GEMINI.md", "GEMINI.md", _INSTRUCTIONS_BLOCK)
-    print("\n  Restart Gemini CLI to load the new MCP server.\n")
+    _install_skills(repo / ".agents" / "skills", ".agents/skills")
+    print("\n  Restart Gemini CLI to load the new MCP server and skills.\n")
 
 
 _VIBE_SERVER_ENTRY: dict = {"name": "codiff", "transport": "stdio", "command": "codiff-mcp"}
 
 
 def _init_vibe(repo_path: str) -> None:
-    """Mistral Vibe: global ~/.vibe/config.toml with [[mcp_servers]] array entry.
+    """Mistral Vibe: global ~/.vibe/config.toml with [[mcp_servers]] array entry,
+    and the skills in ~/.vibe/skills.
 
-    Vibe has no separate instructions file — MCP registration is sufficient.
+    Vibe has no separate instructions file: the MCP server's own instructions
+    (sent to every client when it connects) tell the agent when to use codiff.
     Project-level .vibe/config.toml exists but requires explicit directory trust;
     the global file is used by default and works without any extra setup.
 
@@ -174,7 +278,7 @@ def _init_vibe(repo_path: str) -> None:
 
     import tomli_w
 
-    config_path = Path.home() / ".vibe" / "config.toml"
+    config_path = _vibe_home() / "config.toml"
     label = "~/.vibe/config.toml"
 
     cfg: dict = {}
@@ -188,16 +292,20 @@ def _init_vibe(repo_path: str) -> None:
     servers: list = cfg.get("mcp_servers", []) if isinstance(cfg.get("mcp_servers"), list) else []
     if any(isinstance(s, dict) and s.get("name") == "codiff" for s in servers):
         print(f"  ~ {label:<30} codiff MCP already registered, skipped")
-        print()
-        return
+    else:
+        cfg["mcp_servers"] = servers + [_VIBE_SERVER_ENTRY]
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(config_path, "wb") as f:
+            tomli_w.dump(cfg, f)
+        print(f"  + {label:<30} registered codiff-mcp server")
 
-    cfg["mcp_servers"] = servers + [_VIBE_SERVER_ENTRY]
-    config_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(config_path, "wb") as f:
-        tomli_w.dump(cfg, f)
-    print(f"  + {label:<30} registered codiff-mcp server")
+    # User-level skills: project ones (.vibe/skills) load only in trusted folders.
+    _install_skills(_vibe_home() / "skills", "~/.vibe/skills")
+    print("\n  Restart Vibe to load the new MCP server and skills.\n")
 
-    print("\n  Restart Vibe to load the new MCP server.\n")
+
+def _vibe_home() -> Path:
+    return Path(os.environ.get("VIBE_HOME") or Path.home() / ".vibe")
 
 
 _GITHUB_ACTIONS_WORKFLOW = """\
