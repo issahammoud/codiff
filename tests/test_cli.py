@@ -1,5 +1,6 @@
 import json
 import sys
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from codiff.cli import (
@@ -58,21 +59,32 @@ class TestInitClaude:
     def test_creates_claude_md_when_missing(self, tmp_path):
         _init_claude(str(tmp_path))
         content = (tmp_path / "CLAUDE.md").read_text()
-        assert "codiff_diff" in content
-        assert "mermaid" in content
+        assert "codiff_impact" in content
 
     def test_appends_to_existing_claude_md(self, tmp_path):
         (tmp_path / "CLAUDE.md").write_text("# My project\n\nExisting instructions.\n")
         _init_claude(str(tmp_path))
         content = (tmp_path / "CLAUDE.md").read_text()
         assert "My project" in content
-        assert "codiff_diff" in content
+        assert "codiff_impact" in content
 
     def test_skips_claude_md_if_already_present(self, tmp_path, capsys):
         (tmp_path / "CLAUDE.md").write_text("<!-- codiff -->\nAlready here.\n")
         _init_claude(str(tmp_path))
-        assert "skipped" in capsys.readouterr().out
+        assert "kept" in capsys.readouterr().out
         assert (tmp_path / "CLAUDE.md").read_text() == "<!-- codiff -->\nAlready here.\n"
+
+    def test_outdated_instructions_block_is_replaced(self, tmp_path, capsys):
+        from codiff.cli import _INSTRUCTIONS_BLOCK
+
+        old = "# Project\n\n<!-- codiff -->\nold text\n<!-- /codiff -->\n\nMore notes.\n"
+        (tmp_path / "CLAUDE.md").write_text(old)
+        _init_claude(str(tmp_path))
+        assert "updated codiff instructions" in capsys.readouterr().out
+        text = (tmp_path / "CLAUDE.md").read_text()
+        assert text == f"# Project\n\n{_INSTRUCTIONS_BLOCK}\n\nMore notes.\n"
+        _init_claude(str(tmp_path))
+        assert "up to date" in capsys.readouterr().out
 
 
 class TestInitCodex:
@@ -102,20 +114,19 @@ class TestInitCodex:
     def test_creates_agents_md(self, tmp_path):
         _init_codex(str(tmp_path))
         content = (tmp_path / "AGENTS.md").read_text()
-        assert "codiff_diff" in content
-        assert "mermaid" in content
+        assert "codiff_impact" in content
 
     def test_appends_to_existing_agents_md(self, tmp_path):
         (tmp_path / "AGENTS.md").write_text("# Existing\n\nOther instructions.\n")
         _init_codex(str(tmp_path))
         content = (tmp_path / "AGENTS.md").read_text()
         assert "Existing" in content
-        assert "codiff_diff" in content
+        assert "codiff_impact" in content
 
     def test_skips_agents_md_if_marker_present(self, tmp_path, capsys):
         (tmp_path / "AGENTS.md").write_text("<!-- codiff -->\nAlready here.\n")
         _init_codex(str(tmp_path))
-        assert "skipped" in capsys.readouterr().out
+        assert "kept" in capsys.readouterr().out
 
 
 class TestInitGemini:
@@ -155,8 +166,7 @@ class TestInitGemini:
         fake_home, repo = self._setup(tmp_path, monkeypatch)
         _init_gemini(str(repo))
         content = (repo / "GEMINI.md").read_text()
-        assert "codiff_diff" in content
-        assert "mermaid" in content
+        assert "codiff_impact" in content
 
     def test_appends_to_existing_gemini_md(self, tmp_path, monkeypatch):
         fake_home, repo = self._setup(tmp_path, monkeypatch)
@@ -164,13 +174,13 @@ class TestInitGemini:
         _init_gemini(str(repo))
         content = (repo / "GEMINI.md").read_text()
         assert "Existing" in content
-        assert "codiff_diff" in content
+        assert "codiff_impact" in content
 
     def test_skips_gemini_md_if_marker_present(self, tmp_path, monkeypatch, capsys):
         fake_home, repo = self._setup(tmp_path, monkeypatch)
         (repo / "GEMINI.md").write_text("<!-- codiff -->\nAlready here.\n")
         _init_gemini(str(repo))
-        assert "skipped" in capsys.readouterr().out
+        assert "kept" in capsys.readouterr().out
 
 
 class TestInitVibe:
@@ -265,8 +275,7 @@ class TestInitFileInspection:
         text = (tmp_path / "CLAUDE.md").read_text()
         assert "<!-- codiff -->" in text
         assert "<!-- /codiff -->" in text
-        assert "codiff_diff" in text
-        assert 'format="mermaid"' in text
+        assert "codiff_impact" in text
 
     def test_codex_toml_config(self, tmp_path):
         _init_codex(str(tmp_path))
@@ -278,8 +287,7 @@ class TestInitFileInspection:
         _init_codex(str(tmp_path))
         text = (tmp_path / "AGENTS.md").read_text()
         assert "<!-- codiff -->" in text
-        assert "codiff_diff" in text
-        assert 'format="mermaid"' in text
+        assert "codiff_impact" in text
 
     def test_codex_idempotent(self, tmp_path):
         _init_codex(str(tmp_path))
@@ -298,8 +306,7 @@ class TestInitFileInspection:
         _init_gemini(str(repo))
         text = (repo / "GEMINI.md").read_text()
         assert "<!-- codiff -->" in text
-        assert "codiff_diff" in text
-        assert 'format="mermaid"' in text
+        assert "codiff_impact" in text
 
     def test_vibe_config_toml(self, tmp_path, monkeypatch):
         import tomllib
@@ -528,3 +535,77 @@ class TestRunDiff:
         ):
             _run_diff(str(tmp_path), "HEAD", include_deleted=False)
         assert result.removed == []
+
+
+class TestInstallSkills:
+    def test_installs_bundled_skills_and_keeps_local_edits(self, tmp_path, capsys):
+        from codiff.cli import _install_skills
+
+        dest = tmp_path / ".claude" / "skills"
+        _install_skills(dest, ".claude/skills")
+        installed = sorted(p.parent.name for p in dest.glob("*/SKILL.md"))
+        assert installed == ["codiff-understand"]
+        for p in dest.glob("*/SKILL.md"):
+            assert p.read_text().startswith("---\nname: ")
+
+        edited = dest / "codiff-understand" / "SKILL.md"
+        edited.write_text("my version")
+        _install_skills(dest, ".claude/skills")
+        assert edited.read_text() == "my version"
+        assert "local changes, kept" in capsys.readouterr().out
+
+    def test_unedited_old_copy_is_updated(self, tmp_path, capsys):
+        import hashlib
+
+        from codiff.cli import _SKILL_STAMP, _install_skills
+
+        dest = tmp_path / "skills"
+        _install_skills(dest, "skills")
+        skill = dest / "codiff-understand" / "SKILL.md"
+        # Simulate a copy installed by an older codiff: content and stamp agree.
+        old = "---\nname: codiff-understand\ndescription: old\n---\nold body\n"
+        skill.write_text(old)
+        (skill.parent / _SKILL_STAMP).write_text(hashlib.sha256(old.encode()).hexdigest())
+        capsys.readouterr()
+        _install_skills(dest, "skills")
+        assert "updated skill" in capsys.readouterr().out
+        bundled = Path(__file__).parent.parent / "codiff/skills/codiff-understand/SKILL.md"
+        assert skill.read_text() == bundled.read_text()
+
+
+class TestSkillsForEveryAgent:
+    def _home(self, tmp_path, monkeypatch):
+        home = tmp_path / "home"
+        home.mkdir()
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.delenv("VIBE_HOME", raising=False)
+        return home
+
+    def test_codex_and_gemini_use_agents_skills(self, tmp_path, monkeypatch):
+        from codiff.cli import _init_codex, _init_gemini
+
+        self._home(tmp_path, monkeypatch)
+        for init in (_init_codex, _init_gemini):
+            repo = tmp_path / init.__name__
+            repo.mkdir()
+            init(str(repo))
+            assert (repo / ".agents/skills/codiff-understand/SKILL.md").is_file()
+
+    def test_vibe_uses_user_skills_even_if_registered(self, tmp_path, monkeypatch):
+        from codiff.cli import _init_vibe
+
+        home = self._home(tmp_path, monkeypatch)
+        (home / ".vibe").mkdir()
+        (home / ".vibe/config.toml").write_text(
+            '[[mcp_servers]]\nname = "codiff"\ntransport = "stdio"\ncommand = "codiff-mcp"\n'
+        )
+        _init_vibe(str(tmp_path))
+        assert (home / ".vibe/skills/codiff-understand/SKILL.md").is_file()
+
+    def test_instructions_mention_the_interactive_tools(self):
+        from codiff.cli import _INSTRUCTIONS_BLOCK
+
+        for tool in ("codiff_overview", "codiff_component", "codiff_function", "codiff_impact"):
+            assert tool in _INSTRUCTIONS_BLOCK
+        for gone in ("codiff_diff", "codiff_check", "codiff_refactor_report"):
+            assert gone not in _INSTRUCTIONS_BLOCK

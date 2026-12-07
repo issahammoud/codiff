@@ -115,7 +115,7 @@ def _chunk_to_node_info(chunk) -> NodeInfo:
 
 
 @contextmanager
-def _tree_at(repo_path: str, ref: str | None) -> Iterator[str]:
+def tree_at(repo_path: str, ref: str | None) -> Iterator[str]:
     """Yield a directory holding the tree at *ref*; None means the working tree."""
     if ref is None:
         yield repo_path
@@ -294,7 +294,7 @@ def build_snapshot_incremental(
         )
         return db_snapshot
 
-    with _tree_at(repo_path, target_ref) as root:
+    with tree_at(repo_path, target_ref) as root:
         fresh_parsed, files_parsed = _parse_and_expand_stale(
             root, changed_files, db_snapshot, max_workers
         )
@@ -345,7 +345,7 @@ def build_snapshot_pair(
     )
 
     t = time.perf_counter()
-    with _tree_at(repo_path, head_ref) as head_root:
+    with tree_at(repo_path, head_ref) as head_root:
         head_parsed, files_parsed = _parse_and_expand_stale(
             head_root, changed_files, db_snapshot, max_workers
         )
@@ -357,7 +357,7 @@ def build_snapshot_pair(
     )
 
     t = time.perf_counter()
-    with _tree_at(repo_path, db_sha) as base_root:
+    with tree_at(repo_path, db_sha) as base_root:
         base_parsed = _parse_files(base_root, files_parsed, db_snapshot, max_workers)
     logger.debug(
         "[timing] parse+resolve base: %.2fs  (%d functions)",

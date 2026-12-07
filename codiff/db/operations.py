@@ -31,7 +31,11 @@ if TYPE_CHECKING:
 # discarded and rebuilt from scratch instead of being updated incrementally.
 #   1 — implicit, before versioning
 #   2 — module ids strip only the trailing ".py"; imports resolved per file
-INDEX_FORMAT_VERSION = 2
+#   3 — duplicate function ids all resolved; tsconfig aliases used when parsing;
+#       any file with `export … from` is a barrel; no "" module from dot-folders;
+#       ``self.attr.method()`` no longer resolved to the attribute ``attr``;
+#       ``self.m()`` resolved in the caller's own class first
+INDEX_FORMAT_VERSION = 3
 
 _INDEX_FORMAT_KEY = "index_format"
 

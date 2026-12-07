@@ -92,6 +92,88 @@ def build_parser() -> argparse.ArgumentParser:
         help="Show timing breakdown for each processing step (sets log level to DEBUG)",
     )
 
+    # map
+    map_parser = subparsers.add_parser(
+        "map",
+        help="Map the codebase: components, interfaces, dependencies, entry points",
+    )
+    map_parser.add_argument(
+        "--ref",
+        default=None,
+        metavar="GIT_REF",
+        help="Git ref to map (default: working tree)",
+    )
+    map_parser.add_argument(
+        "--path",
+        action="append",
+        default=None,
+        metavar="DIR",
+        help="Only map files under DIR (repeatable; default: whole repo)",
+    )
+    map_parser.add_argument(
+        "--component",
+        default=None,
+        metavar="ID",
+        help="Drill into one component or part, e.g. C3 or C3.2",
+    )
+    map_parser.add_argument(
+        "--function",
+        default=None,
+        metavar="NAME",
+        help="Show one function: id, Class.method, or name",
+    )
+    map_parser.add_argument(
+        "--include-tests",
+        action="store_true",
+        default=False,
+        help="Include test files (excluded by default)",
+    )
+    map_parser.add_argument(
+        "--format",
+        choices=["markdown", "json"],
+        default="markdown",
+        metavar="FORMAT",
+        help="Output format: markdown (default) or json",
+    )
+    map_parser.add_argument(
+        "--output",
+        "-o",
+        default=None,
+        metavar="FILE",
+        help="Write to FILE instead of stdout",
+    )
+    map_parser.add_argument(
+        "--repo",
+        default=".",
+        metavar="PATH",
+        help="Path to the repository root (default: current directory)",
+    )
+    map_parser.add_argument(
+        "--workers",
+        type=int,
+        default=DEFAULT_WORKERS,
+        metavar="N",
+        help=f"Number of parallel workers (default: {DEFAULT_WORKERS})",
+    )
+    map_parser.add_argument(
+        "--impact",
+        metavar="NAME",
+        help="What depends on one function: callers (transitively), interface users,"
+        " name mentions outside resolved calls, tests that mention it",
+    )
+    map_parser.add_argument(
+        "--depth",
+        type=int,
+        default=2,
+        metavar="N",
+        help="With --impact: levels of callers to follow (default: 2)",
+    )
+    map_parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Recompute the map even if one built from the same code is cached",
+    )
+
     # init
     init_parser = subparsers.add_parser(
         "init",

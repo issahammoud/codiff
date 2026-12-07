@@ -103,6 +103,10 @@ class LanguageParser(ABC):
             parts = module_name.split(".")
             for i in range(len(parts)):
                 for j in range(i + 1, len(parts) + 1):
+                    if "" in parts[i:j]:
+                        # Dot-folders (".storybook") leave empty segments;
+                        # "" or "a..b" must never become an importable name.
+                        continue
                     sub = ".".join(parts[i:j])
                     rank = (init_rank, len(parts) - (j - i), module_name)
                     current = best.get(sub)
@@ -110,6 +114,10 @@ class LanguageParser(ABC):
                         best[sub] = (rank, module_name)
 
         return {sub: module_name for sub, (_, module_name) in best.items()}
+
+    def iter_source_files(self, repo_path: Path, gitignore=None):
+        """Public form of :meth:`_iter_source_files`: (rel_path, filename) pairs."""
+        return self._iter_source_files(repo_path, gitignore)
 
     def _iter_source_files(self, repo_path: Path, gitignore=None):
         """Yield (rel_path, filename) for this language's files, in sorted order.
@@ -168,6 +176,17 @@ class LanguageParser(ABC):
     def build_package_exports(self, repo_path: Path, gitignore=None) -> dict[str, str]:
         """Named re-exports only; see build_reexports."""
         return self.build_reexports(repo_path, gitignore)[0]
+
+    def resolution_state(self) -> dict:
+        """Per-repo settings learned by build_modules_dict that parsing needs.
+
+        Files are parsed by fresh parser instances (one set per worker), so
+        anything import resolution depends on must travel explicitly.
+        """
+        return {}
+
+    def load_resolution_state(self, state: dict) -> None:
+        """Apply the output of resolution_state() to this instance."""
 
     def _is_package_init(self, filename: str) -> bool:
         """True when *filename* is a package initialiser (e.g. __init__.py).

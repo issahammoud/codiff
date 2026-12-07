@@ -44,24 +44,34 @@ def _init_resolver_worker(resolver: "BaseCallResolver") -> None:
 def _resolve_batch_mp(func_indices: list) -> list:
     """Resolve a batch of functions by index, in a worker or inline.
 
-    Returns [(func_id, resolved_calls)] — only strings, cheap to pickle back.
-    Workers receive indices into resolver.functions rather than FunctionChunk
-    objects, so each task payload stays small.
+    Returns [(index, resolved, unresolved, guessed)] — only ints and
+    strings, cheap to pickle back. Workers receive indices into
+    resolver.functions rather than FunctionChunk objects, so each task payload
+    stays small, and results are matched back by index (function ids are not
+    unique: overloads, conditional definitions).
+
+    unresolved keeps the raw text of every call no strategy resolved, so
+    callers can tell "no call" from "a call we could not follow"; guessed
+    lists the resolved targets that came from the method-name fallback.
     """
     assert _mp_resolver_instance is not None
     resolver: "BaseCallResolver" = _mp_resolver_instance
-    results: list[tuple[str, list[str]]] = []
+    results: list[tuple[int, list[str], list[str], list[str]]] = []
     for i in func_indices:
         func = resolver.functions[i]
-        if not func.calls:
-            results.append((func.id, []))
-            continue
         resolved_calls: list[str] = []
-        for call in func.calls:
+        unresolved_calls: list[str] = []
+        guessed_calls: list[str] = []
+        for call in func.calls or []:
+            resolver._guessed = False
             r = resolver._resolve_single_call(call, func)
             if r:
                 resolved_calls.extend(r)
-        results.append((func.id, resolved_calls))
+                if resolver._guessed:
+                    guessed_calls.extend(r)
+            else:
+                unresolved_calls.append(call)
+        results.append((i, resolved_calls, unresolved_calls, guessed_calls))
     return results
 
 
@@ -127,6 +137,7 @@ class BaseCallResolver(ABC):
 
         self._mro_cache: Dict[str, List[str]] = {}
         self._mro_tls = threading.local()
+        self._guessed = False
 
         self.subclass_map: Dict[str, set] = {cls.name: set() for cls in classes}
         for cls in classes:
@@ -211,15 +222,18 @@ class BaseCallResolver(ABC):
         batch_size = math.ceil(len(indices) / n_batches)
         batches = [indices[i : i + batch_size] for i in range(0, len(indices), batch_size)]
 
-        id_to_func = {f.id: f for f in self.functions}
+        def store(batch_result):
+            for i, resolved_calls, unresolved_calls, guessed_calls in batch_result:
+                self.functions[i].calls = resolved_calls
+                self.functions[i].unresolved_calls = unresolved_calls
+                self.functions[i].guessed_calls = guessed_calls
 
         global _mp_resolver_instance
         _mp_resolver_instance = self
         try:
             if max_workers <= 1:
                 for batch in batches:
-                    for func_id, resolved_calls in _resolve_batch_mp(batch):
-                        id_to_func[func_id].calls = resolved_calls
+                    store(_resolve_batch_mp(batch))
             else:
                 with ProcessPoolExecutor(
                     max_workers=max_workers,
@@ -228,12 +242,11 @@ class BaseCallResolver(ABC):
                     initargs=(self,),
                 ) as pool:
                     for batch_result in pool.map(_resolve_batch_mp, batches, chunksize=1):
-                        for func_id, resolved_calls in batch_result:
-                            id_to_func[func_id].calls = resolved_calls
+                        store(batch_result)
         finally:
             _mp_resolver_instance = None
 
-        resolved = [id_to_func[f.id] for f in to_resolve]
+        resolved = list(to_resolve)
         self._resolve_decorator_calls(resolved)
         return resolved
 
@@ -266,6 +279,12 @@ class BaseCallResolver(ABC):
                         caller_func.calls = []
                     if callee_id not in caller_func.calls:
                         caller_func.calls.append(callee_id)
+                    # Also kept apart: a decorator "calling" what it decorates
+                    # is registration, not a call made by the decorator's body.
+                    if caller_func.decorates is None:
+                        caller_func.decorates = []
+                    if callee_id not in caller_func.decorates:
+                        caller_func.decorates.append(callee_id)
 
     # ------------------------------------------------------------------
     # Per-function resolution
@@ -433,6 +452,9 @@ class BaseCallResolver(ABC):
         if len(parts) >= 2:
             fallback = self._resolve_by_method_name_fallback(parts)
             if fallback:
+                # Matched on the method name alone (receiver type unknown):
+                # a guess, flagged so consumers can weigh it differently.
+                self._guessed = True
                 return fallback
 
         return []
@@ -512,9 +534,16 @@ class BaseCallResolver(ABC):
         if len(parts) == 1:
             return [f"{module_path}.{function.class_name}"]
         method_name = parts[1]
+        # The caller's own class first: classes are indexed by name, and two
+        # classes sharing a name in different files must not swap methods.
+        own = f"{module_path}.{function.class_name}.{method_name}"
+        if own in self.all_function_ids:
+            return [own]
         resolved = self._find_method_in_mro(function.class_name, method_name)
         if not resolved:
-            if method_name in self.all_internals:
+            # ``self.name()`` may be an inherited method we cannot see; but in
+            # ``self._port.go()`` the attribute is not what is called.
+            if len(parts) == 2 and method_name in self.all_internals:
                 return [f"{module_path}.{function.class_name}.{method_name}"]
             return []
         return [resolved]

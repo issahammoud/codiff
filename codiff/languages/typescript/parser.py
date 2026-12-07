@@ -18,6 +18,20 @@ from tree_sitter import Language, Query
 from codiff.languages.parser import LanguageParser
 from codiff.schema.parsing import ClassChunk, FunctionChunk, Parameter
 
+# A statement re-exporting from another module: export { a } from / export * from.
+_REEXPORT_RE = re.compile(r"^\s*export\s+(?:type\s+)?(?:\*|\{[^}]*\})[^;\n]*\bfrom\s", re.M)
+
+
+_SCRIPT_EXTS = (".d.ts", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+
+
+def _strip_script_ext(path: str) -> str:
+    """Drop a TS/JS extension from an import path; keep other dots (``x.facade``)."""
+    for ext in _SCRIPT_EXTS:
+        if path.endswith(ext):
+            return path[: -len(ext)]
+    return path
+
 
 class TypeScriptParser(LanguageParser):
     # ------------------------------------------------------------------
@@ -46,6 +60,7 @@ class TypeScriptParser(LanguageParser):
         # the common @/ and ~/ conventions when no tsconfig is present so that
         # tests calling parse_code() directly still work.
         self._path_aliases: list[tuple[str, str]] = [("@/", ""), ("~/", "")]
+        self._exact_aliases: set[str] = set()
 
     # ------------------------------------------------------------------
     # Module resolution
@@ -60,13 +75,26 @@ class TypeScriptParser(LanguageParser):
         return filename in ("index.ts", "index.tsx")
 
     def build_modules_dict(self, repo_path: Path, gitignore=None) -> dict[str, str]:
-        self._path_aliases = self._load_path_aliases(repo_path)
+        aliases = self._load_path_aliases(repo_path)
+        # Longest alias first; stable on ties so the first tsconfig wins.
+        self._path_aliases = sorted(aliases, key=lambda a: -len(a[0]))
         return super().build_modules_dict(repo_path, gitignore)
+
+    def resolution_state(self) -> dict:
+        return {"aliases": list(self._path_aliases), "exact": sorted(self._exact_aliases)}
+
+    def load_resolution_state(self, state: dict) -> None:
+        self._path_aliases = [tuple(a) for a in state.get("aliases", self._path_aliases)]
+        self._exact_aliases = set(state.get("exact", ()))
 
     def build_reexports(
         self, repo_path: Path, gitignore=None, modules_dict: "dict[str, str] | None" = None
     ) -> tuple[dict[str, str], dict[str, list[str]]]:
-        """Scan barrel files (index.ts / index.tsx) for what they re-export.
+        """Scan files that re-export (barrels) for what they re-export.
+
+        A barrel is an ``index.ts``/``index.tsx`` or any other file with an
+        ``export … from`` statement (``public-api.ts``, ``mod.ts`` …), so
+        libraries exposed through a tsconfig path alias are followed too.
 
         Keys are the barrel's module id (``src.components.index``), which is
         what an ``import { x } from './components'`` resolves to:
@@ -86,11 +114,11 @@ class TypeScriptParser(LanguageParser):
         package_exports: dict[str, str] = {}
         star_exports: dict[str, list[str]] = {}
         for rel, file in self._iter_source_files(repo_path, gitignore):
-            if not self._is_package_init(file):
-                continue
             try:
                 source = (Path(repo_path) / rel).read_text(encoding="utf-8", errors="ignore")
             except OSError:
+                continue
+            if not (self._is_package_init(file) or _REEXPORT_RE.search(source)):
                 continue
             barrel = self.file_to_module_id(rel)
             imports = self.parse_imports(source, modules_dict, rel)
@@ -172,6 +200,7 @@ class TypeScriptParser(LanguageParser):
         that use default Vite/Next/Nuxt configs without explicit paths.
         """
         aliases: list[tuple[str, str]] = []
+        self._exact_aliases = set()
         repo_abs = repo_path.resolve()
 
         for root, dirs, files in os.walk(str(repo_path)):
@@ -216,6 +245,7 @@ class TypeScriptParser(LanguageParser):
                             if target_dir == ".":
                                 target_dir = ""
                             aliases.append((pattern, target_dir))
+                            self._exact_aliases.add(pattern)
                 except Exception:
                     continue
 
@@ -635,20 +665,17 @@ class TypeScriptParser(LanguageParser):
         source = source_str.strip("'\"")
 
         # Check path aliases loaded from tsconfig.json (e.g. @/, ~/, #lib, …).
+        # Exact aliases ("@scope/lib") match only the whole source; wildcard
+        # ones ("@/*" → "@/") by prefix, longest first, so "@scope/lib/sdk"
+        # is not captured by "@scope/lib".
         for alias_prefix, target_prefix in self._path_aliases:
-            if source.startswith(alias_prefix):
+            exact = alias_prefix in self._exact_aliases
+            if (exact and source == alias_prefix) or (
+                not exact and source.startswith(alias_prefix)
+            ):
                 remainder = source[len(alias_prefix) :]
-                raw = target_prefix + remainder
-                normalized = os.path.normpath(raw).replace("\\", "/")
-                mod_key = os.path.splitext(normalized)[0].replace("/", ".")
-                if mod_key in all_modules:
-                    return all_modules[mod_key]
-                # Stem fallback within this alias
-                stem = Path(remainder).stem
-                for key, val in all_modules.items():
-                    if key.endswith("." + stem) or key == stem:
-                        return val
-                return None  # Matched alias but module not in codebase
+                normalized = os.path.normpath(target_prefix + remainder).replace("\\", "/")
+                return self._lookup_module(normalized, all_modules)
 
         if not source.startswith("."):
             return None  # External npm package — not in codebase
@@ -656,20 +683,23 @@ class TypeScriptParser(LanguageParser):
         if current_file is None:
             return None
 
+        # Relative to the current file; normpath handles ./ and ../ correctly.
         current_dir = Path(current_file).parent
-        # Resolve relative to current file; normpath handles ./ and ../ correctly.
-        # Strip any extension (imports rarely include .ts but handle it defensively).
         resolved = os.path.normpath(str(current_dir / source)).replace("\\", "/")
-        mod_key = os.path.splitext(resolved)[0].replace("/", ".")
-        if mod_key in all_modules:
-            return all_modules[mod_key]
+        return self._lookup_module(resolved, all_modules)
 
-        # Last resort: suffix match on stem (handles unusual path shapes)
-        source_stem = Path(source).stem
-        for key, val in all_modules.items():
-            if key.endswith("." + source_stem) or key == source_stem:
-                return val
+    @staticmethod
+    def _lookup_module(path: str, all_modules: dict) -> "str | None":
+        """Module id for an import path (``a/b/x.facade`` or ``a/b/dir``), or None.
 
+        Only real script extensions are stripped: in ``x.facade`` or
+        ``x.component`` the dot is part of the file name. No fuzzy matching:
+        guessing a module by its last name segment picks arbitrary files.
+        """
+        base = _strip_script_ext(path).replace("/", ".")
+        for key in (base, base + ".index"):
+            if key in all_modules:
+                return all_modules[key]
         return None
 
     # ------------------------------------------------------------------

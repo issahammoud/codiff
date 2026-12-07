@@ -20,6 +20,7 @@ def is_test_file(file_path: str) -> bool:
     - Any path segment starting with ``test`` (test_foo.py, testutils.py, …)
     - Filenames ending with ``_test.py``, ``_spec.py``, etc.
     - Exact filenames like conftest.py
+    - JS/TS conventions: ``*.spec.ts``, ``*.test.tsx``, …
     """
     parts = Path(file_path).parts
     name = parts[-1] if parts else ""
@@ -29,6 +30,8 @@ def is_test_file(file_path: str) -> bool:
         or name.startswith("test")
         or any(name.endswith(s) for s in _TEST_SUFFIXES)
         or name in _TEST_NAMES
+        or ".spec." in name
+        or ".test." in name
     )
 
 

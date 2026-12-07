@@ -1,50 +1,30 @@
 marker: "<!-- codiff -->"
 
 body: |
-  ## codiff — structural diff tool
+  ## codiff — code map and change impact
 
-  codiff is available as an MCP tool (`codiff_diff`). Do NOT run `codiff diff`
-  as a shell command — always use the MCP tool so output is returned directly.
+  codiff analyses this repository's structure (calls, imports, git history).
+  Use its MCP tools; without MCP, run the CLI command in brackets. Its output is
+  evidence from static analysis, not ground truth: verify claims in the code.
 
-  **When to use**
-
-  Call `codiff_diff` once when you are about to create a pull request — not
-  after every file edit.
-
-  **How to use**
-
-  Always call with `format="mermaid"` and embed the returned diagram in the PR
-  description. GitHub renders Mermaid natively — no plugin needed.
-
-  ```
-  codiff_diff(base_ref="main", head_ref="HEAD", format="mermaid")
-  ```
-
-  If the output is empty (no structural changes detected), omit the diagram from
-  the PR description entirely — do not include an empty code block.
+  - **Understanding the code** — `codiff_overview` (`codiff map`) for the
+    components and how they depend on each other, then `codiff_component`
+    (`codiff map --component C3`) and `codiff_function`
+    (`codiff map --function NAME`) to drill in. Prefer these to reading many files.
+  - **Before changing a function's signature or behaviour, or removing it** —
+    `codiff_impact` (`codiff map --impact NAME`): callers, interface users,
+    name mentions outside resolved calls, tests to run.
 
 cursor:
-  description: Use codiff_diff before creating pull requests to show structural changes
+  description: Use codiff tools to understand code and check the impact of a change before making it
   alwaysApply: true
 
-mcp_description: |
-  Show the structural call-graph diff of the current codebase against a
-  base git reference.
+mcp_instructions: |
+  codiff analyses a repository's structure from calls, imports and git history.
+  Use it while working with the user, not only at the end:
+  - to understand code: codiff_overview, then codiff_component / codiff_function;
+  - before changing or removing a function: codiff_impact, then update or
+    check every caller and use it lists, and run the tests it names.
+  Output is evidence from static analysis, not ground truth: calls through
+  dynamic dispatch may be missing. Say when a conclusion rests on codiff alone.
 
-  WHEN TO CALL
-  Call this tool once when you are about to create a pull request — NOT after
-  every file edit.
-
-  HOW TO USE
-  Call with format="mermaid" and embed the returned string in the PR description.
-  GitHub renders Mermaid natively — no plugin needed.
-
-    codiff_diff(base_ref="main", head_ref="HEAD", format="mermaid")
-
-  Include it in the PR body like this:
-
-    ## Structural diff
-    <paste the returned string here>
-
-  Pass include_deleted=True to also show removed functions in the diagram.
-  By default, test functions and deleted functions are excluded.

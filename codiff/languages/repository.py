@@ -30,6 +30,12 @@ logger = logging.getLogger(__name__)
 # Registry: add new LanguageParser subclasses here to support more languages
 _PARSERS: list[LanguageParser] = [PythonParser(), TypeScriptParser(), TypeScriptXParser()]
 
+
+def source_parsers() -> list[LanguageParser]:
+    """The parser for each supported language, in the order files are parsed."""
+    return list(_PARSERS)
+
+
 # Worker-process globals — set once per process by _init_mp_worker().
 # Using module-level globals avoids pickling modules_dict (130k entries) on
 # every task; the initializer sends it once when the worker process starts.
@@ -37,13 +43,21 @@ _mp_ext_map: dict | None = None
 _mp_modules_dict: dict | None = None
 
 
-def _init_mp_worker(modules_dict: dict) -> None:
-    """Run once in each worker process: create per-process parsers and stash modules_dict."""
+def _init_mp_worker(modules_dict: dict, parser_states: dict | None = None) -> None:
+    """Run once in each worker process: create per-process parsers and stash modules_dict.
+
+    *parser_states* carries per-repo settings the registry parsers learned
+    while building the module map (e.g. tsconfig path aliases), keyed by
+    extension; without it worker parsers would resolve imports differently.
+    """
     global _mp_ext_map, _mp_modules_dict
     _mp_modules_dict = modules_dict
     _mp_ext_map = {
         p.extension: p for p in [PythonParser(), TypeScriptParser(), TypeScriptXParser()]
     }
+    for ext, state in (parser_states or {}).items():
+        if ext in _mp_ext_map:
+            _mp_ext_map[ext].load_resolution_state(state)
 
 
 def _parse_file_mp(args: tuple) -> tuple | None:
@@ -74,6 +88,10 @@ class ParsedRepository(NamedTuple):
     class_docstrings: dict[str, str]  # class_name → docstring
     modules_dict: dict[str, str]  # module alias → full module path
     package_exports: dict[str, str]  # re-exported name → real path
+    # rel_path → {local name → resolved import path}, for files parsed in this run
+    imports_by_file: dict[str, dict[str, str]] | None = None
+    # package/barrel module → modules it re-exports wholesale (`export *`, `import *`)
+    star_exports: dict[str, list[str]] | None = None
 
 
 def parse_repository(
@@ -175,9 +193,10 @@ def parse_repository(
     # process — no subprocess, no inherited file descriptors (required for MCP
     # stdio servers where child processes inherit the JSON-RPC pipes and corrupt
     # the channel). With multiple workers, use ProcessPoolExecutor as before.
+    parser_states = {p.extension: p.resolution_state() for p in _PARSERS}
     t0 = time.perf_counter()
     if max_workers <= 1:
-        _init_mp_worker(modules_dict)
+        _init_mp_worker(modules_dict, parser_states)
         file_results = [_parse_file_mp(args) for args in pending]
     else:
         chunksize = max(1, len(pending) // (max_workers * 8))
@@ -185,7 +204,7 @@ def parse_repository(
             max_workers=max_workers,
             mp_context=mp_context(),
             initializer=_init_mp_worker,
-            initargs=(modules_dict,),
+            initargs=(modules_dict, parser_states),
         ) as pool:
             file_results = list(pool.map(_parse_file_mp, pending, chunksize=chunksize))
 
@@ -269,4 +288,10 @@ def parse_repository(
         class_docstrings=class_docstrings,
         modules_dict=modules_dict,
         package_exports=package_exports,
+        star_exports=star_exports,
+        imports_by_file={
+            rel: imports
+            for by_file in resolver_imports.values()
+            for rel, imports in by_file.items()
+        },
     )

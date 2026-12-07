@@ -51,6 +51,7 @@ codiff = "codiff.cli:main"
 codiff-mcp = "codiff.mcp_server:main"
 
 [tool.setuptools.package-data]
+"codiff" = ["skills/*/*.md"]
 "codiff.utils" = ["*.yaml"]
 
 [tool.ruff]
