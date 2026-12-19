@@ -2,6 +2,14 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional
 
 
+class AttributeReference(str):
+    """Raw attribute passed as a possible callback, without a call expression.
+
+    Keep the raw text compatible with call strings, but distinguish individual
+    occurrences of `obj.method` and `obj.method()` until resolution.
+    """
+
+
 @dataclass
 class Parameter:
     name: str

@@ -18,6 +18,7 @@ from abc import ABC, abstractmethod
 from concurrent.futures import ProcessPoolExecutor
 from typing import Dict, List
 
+from codiff.schema.parsing import AttributeReference
 from codiff.utils.processes import mp_context
 
 # The resolver instance used by _resolve_batch_mp. In worker processes it is
@@ -449,7 +450,9 @@ class BaseCallResolver(ABC):
                 return self._expand_class_hierarchy(resolved)
             return []
 
-        if len(parts) >= 2:
+        # A bare attribute argument may just be data (e.g. Path.name).
+        # Follow known receivers above, but never guess by name alone.
+        if len(parts) >= 2 and not isinstance(call, AttributeReference):
             fallback = self._resolve_by_method_name_fallback(parts)
             if fallback:
                 # Matched on the method name alone (receiver type unknown):

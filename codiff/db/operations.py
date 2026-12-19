@@ -35,7 +35,8 @@ if TYPE_CHECKING:
 #       any file with `export … from` is a barrel; no "" module from dot-folders;
 #       ``self.attr.method()`` no longer resolved to the attribute ``attr``;
 #       ``self.m()`` resolved in the caller's own class first
-INDEX_FORMAT_VERSION = 3
+#   4 — no method-name guesses for Python attribute arguments
+INDEX_FORMAT_VERSION = 4
 
 _INDEX_FORMAT_KEY = "index_format"
 

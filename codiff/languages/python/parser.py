@@ -11,7 +11,7 @@ import tree_sitter_python as tspython
 from tree_sitter import Language, Query
 
 from codiff.languages.parser import LanguageParser
-from codiff.schema.parsing import ClassChunk, FunctionChunk, Parameter
+from codiff.schema.parsing import AttributeReference, ClassChunk, FunctionChunk, Parameter
 
 
 class PythonParser(LanguageParser):
@@ -498,7 +498,7 @@ class PythonParser(LanguageParser):
             return name
 
         elif arg_node.type == "attribute":
-            return arg_node.text.decode("utf-8")
+            return AttributeReference(arg_node.text.decode("utf-8"))
 
         elif arg_node.type == "keyword_argument":
             callback_keywords = {
@@ -525,6 +525,8 @@ class PythonParser(LanguageParser):
                 value_text = value_node.text.decode("utf-8")
                 if value_text in var_types or value_text in param_names:
                     return None
+                if value_node.type == "attribute":
+                    return AttributeReference(value_text)
                 return value_text
 
         return None
