@@ -172,6 +172,49 @@ class TestDottedFileNames:
         assert "lib.util.load" not in _fns(root)["app.page.page"].calls
 
 
+class TestAttributeArguments:
+    @pytest.mark.parametrize("workers", [1, 2])
+    def test_external_property_does_not_match_by_name(self, tmp_path, workers):
+        root = _write(
+            tmp_path,
+            {
+                "lock.py": "class Lock:\n    @property\n    def name(self): return 'lock'\n",
+                "app.py": (
+                    "from pathlib import Path\n"
+                    "def run(entry):\n"
+                    "    relative = Path(entry)\n"
+                    "    inspect(relative.name)\n"
+                    "    digest(entry, relative.name)\n"
+                ),
+            },
+        )
+        run = _fns(root, workers)["app.run"]
+        assert "lock.Lock.name" not in run.calls
+        assert run.unresolved_calls.count("relative.name") == 2
+
+    def test_known_references_and_actual_calls_still_resolve(self, tmp_path):
+        root = _write(
+            tmp_path,
+            {
+                "app.py": (
+                    "class Handler:\n"
+                    "    @property\n    def name(self): return 'handler'\n"
+                    "    def handle(self): pass\n"
+                    "def run(other):\n"
+                    "    handler = Handler()\n"
+                    "    register(handler.name, handler.handle)\n"
+                    "    register(callback=other.handle)\n"
+                    "    other.handle()\n"
+                )
+            },
+        )
+        run = _fns(root)["app.run"]
+        assert "app.Handler.name" in run.calls
+        assert run.calls.count("app.Handler.handle") == 2
+        assert run.guessed_calls == ["app.Handler.handle"]
+        assert "other.handle" in run.unresolved_calls
+
+
 class TestSelfAttributeCalls:
     def test_attribute_is_not_the_callee(self, tmp_path):
         """``self._port.go()`` calls ``go`` on the attribute, not ``_port``."""
